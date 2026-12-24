@@ -22,7 +22,7 @@ export default function useAuth(apiBaseUrl, options = {}) {
   const [mode, setModeState] = useState("login");
   const [form, setForm] = useState(EMPTY_AUTH_FORM);
   const [error, setError] = useState("");
-  const [isChecked, setIsChecked] = useState(false);
+  const [isChecked, setIsChecked] = useState(skipInitialSessionCheck);
   const [isAuthenticating, setIsAuthenticating] = useState(false);
 
   const clearSession = useCallback((message = "") => {
@@ -86,7 +86,6 @@ export default function useAuth(apiBaseUrl, options = {}) {
 
   useEffect(() => {
     if (skipInitialSessionCheck) {
-      setIsChecked(true);
       return undefined;
     }
 

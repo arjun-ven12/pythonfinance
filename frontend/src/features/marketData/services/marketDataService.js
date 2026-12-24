@@ -14,3 +14,8 @@ export function connectMarketData() {
 export function disconnectMarketData() {
   provider.disconnect();
 }
+
+if (typeof window !== "undefined") {
+  window.addEventListener("trading-dashboard:session-changed", disconnectMarketData);
+  window.addEventListener("trading-dashboard:logout", disconnectMarketData);
+}

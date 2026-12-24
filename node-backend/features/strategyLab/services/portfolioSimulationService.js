@@ -45,13 +45,20 @@ function createPortfolioSimulationService({ prisma }) {
     return returns;
   }
 
+  function alignCurves(curves) {
+    const maps = curves.map((curve) => new Map(curve
+      .filter((point) => point.date != null && Number.isFinite(Number(point.equity)) && Number(point.equity) > 0)
+      .map((point) => [String(point.date), Number(point.equity)])));
+    const dates = [...(maps[0]?.keys() || [])].filter((date) => maps.every((map) => map.has(date))).sort();
+    return maps.map((map) => dates.map((date) => ({ date, equity: map.get(date) })));
+  }
+
   function computeCorrelation(curveA = [], curveB = []) {
-    const seriesA = buildReturnSeries(curveA);
-    const seriesB = buildReturnSeries(curveB);
-    const length = Math.min(seriesA.length, seriesB.length);
+    const [alignedA, alignedB] = alignCurves([curveA, curveB]);
+    const a = buildReturnSeries(alignedA);
+    const b = buildReturnSeries(alignedB);
+    const length = a.length;
     if (length < 2) return null;
-    const a = seriesA.slice(0, length);
-    const b = seriesB.slice(0, length);
     const avgA = a.reduce((sum, value) => sum + value, 0) / length;
     const avgB = b.reduce((sum, value) => sum + value, 0) / length;
     const numerator = a.reduce((sum, value, index) => sum + ((value - avgA) * (b[index] - avgB)), 0);
@@ -76,29 +83,16 @@ function createPortfolioSimulationService({ prisma }) {
   }
 
   function combineCurves(experiments, weights) {
-    const curves = experiments
-      .map((experiment) => ({
-        id: experiment.id,
-        curve: experiment.runs?.[0]?.settingsJson?.equity_curve || [],
-      }))
-      .filter((item) => item.curve.length > 0);
-
-    if (curves.length === 0) return [];
-
-    const minLength = Math.min(...curves.map((item) => item.curve.length));
-    const firstBase = curves.reduce((sum, item) => sum + ((weights[item.id] || 0) * Number(item.curve[0]?.equity || 100)), 0) || 100;
-    return Array.from({ length: minLength }, (_unused, index) => {
-      const equity = curves.reduce((sum, item) => {
-        const point = item.curve[index];
-        const first = item.curve[0]?.equity || 1;
-        const normalized = first ? Number(point?.equity || first) / first : 1;
-        return sum + normalized * (weights[item.id] || 0);
-      }, 0);
-      return {
-        date: curves[0].curve[index]?.date || String(index + 1),
-        equity: Number((equity * firstBase).toFixed(2)),
-      };
-    });
+    const aligned = alignCurves(experiments.map((experiment) => experiment.runs?.[0]?.settingsJson?.equity_curve || []));
+    if (!aligned[0]?.length || aligned[0].length < 2) {
+      throw new Error("Selected strategies need at least two common equity dates for portfolio simulation.");
+    }
+    const initialCapital = experiments.reduce((sum, experiment, index) => sum + aligned[index][0].equity * weights[experiment.id], 0);
+    return aligned[0].map((point, index) => ({
+      date: point.date,
+      equity: Number((initialCapital * experiments.reduce((sum, experiment, curveIndex) =>
+        sum + aligned[curveIndex][index].equity / aligned[curveIndex][0].equity * weights[experiment.id], 0)).toFixed(2)),
+    }));
   }
 
   async function simulateStrategyPortfolio({ userId, body = {} }) {
@@ -131,15 +125,12 @@ function createPortfolioSimulationService({ prisma }) {
     }
 
     const weights = buildWeights(experiments, allocationMode, body.weights || {});
-    const combinedReturn = experiments.reduce(
-      (sum, experiment) => sum + toNumber(experiment.runs?.[0]?.returnPct) * (weights[experiment.id] || 0),
-      0
-    );
-    const combinedSharpe = experiments.reduce(
-      (sum, experiment) => sum + toNumber(experiment.runs?.[0]?.sharpe) * (weights[experiment.id] || 0),
-      0
-    );
     const equityCurve = combineCurves(experiments, weights);
+    const combinedReturn = (equityCurve.at(-1).equity / equityCurve[0].equity - 1) * 100;
+    const returns = buildReturnSeries(equityCurve);
+    const mean = returns.reduce((sum, value) => sum + value, 0) / returns.length;
+    const variance = returns.length > 1 ? returns.reduce((sum, value) => sum + (value - mean) ** 2, 0) / (returns.length - 1) : 0;
+    const combinedSharpe = variance > 0 ? mean / Math.sqrt(variance) * Math.sqrt(252) : null;
     const combinedDrawdown = calculateMaxDrawdown(equityCurve);
     const pairwiseCorrelations = [];
     for (let left = 0; left < experiments.length; left += 1) {
@@ -167,7 +158,7 @@ function createPortfolioSimulationService({ prisma }) {
       })),
       metrics: {
         combinedReturn: Number(combinedReturn.toFixed(2)),
-        combinedSharpe: Number(combinedSharpe.toFixed(2)),
+        combinedSharpe: combinedSharpe == null ? null : Number(combinedSharpe.toFixed(2)),
         combinedDrawdown: Number(combinedDrawdown.toFixed(2)),
         capitalUsage: 100,
         correlation: pairwiseCorrelations.length

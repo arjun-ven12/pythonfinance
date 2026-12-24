@@ -19,7 +19,7 @@ from backtest import (
     round_or_none,
 )
 from indicators import add_indicators
-from market_data import get_historical_data
+from market_data import get_historical_data, strategy_interval, annualization_periods
 from metadata import get_symbol_metadata
 from matrix_routing import normalize_matrix_key, resolve_allocation_matrix_cell
 from regime_engine import classify_regime, summarize_trades_by_regime
@@ -213,12 +213,26 @@ def is_route_active(cell):
     return str(cell.get("status") or "").strip().upper() == "ACTIVE"
 
 
+def replay_timeframe_config(matrix_lookup, strategy_lookup):
+    strategies = [
+        build_route_strategy(strategy_lookup, cell)
+        for cell in matrix_lookup.values() if is_route_active(cell)
+    ]
+    strategies = [strategy for strategy in strategies if strategy]
+    intervals = {strategy_interval(strategy) for strategy in strategies}
+    if len(intervals) > 1:
+        raise ValueError("Matrix replay requires routed strategies to share one primary timeframe.")
+    return strategies[0] if strategies else {}
+
+
 def run_matrix_replay(config):
     config = config or {}
     deployment = config.get("deployment") or {}
     matrix = deployment.get("matrix") or config.get("matrix") or {}
     matrix_lookup = build_matrix_lookup(matrix)
     strategy_lookup = build_strategy_lookup(config.get("strategies") or [])
+    timeframe_config = replay_timeframe_config(matrix_lookup, strategy_lookup)
+    interval = strategy_interval(timeframe_config)
     deployment_version_id = (
         deployment.get("deploymentVersionId")
         or deployment.get("deploymentSetId")
@@ -266,7 +280,7 @@ def run_matrix_replay(config):
     routing_events = []
 
     for symbol in symbols:
-        df = get_historical_data(symbol, period=period, start=start_date, end=end_date)
+        df = get_historical_data(symbol, period=period, interval=interval, start=start_date, end=end_date)
         df = add_indicators(df, indicator_config)
         if len(df) <= 50:
             continue
@@ -732,8 +746,9 @@ def run_matrix_replay(config):
     losing_trades = [trade for trade in completed_trades if get_trade_profit(trade) <= 0]
     total_profit = sum(trade["pnl"] for trade in completed_trades)
     returns = calculate_return_series(equity_curve)
-    sharpe_ratio = calculate_sharpe_ratio(returns)
-    sortino_ratio = calculate_sortino_ratio(returns)
+    periods_per_year = annualization_periods(timeframe_config, symbol=symbols[0], dates=ordered_dates)
+    sharpe_ratio = calculate_sharpe_ratio(returns, periods_per_year)
+    sortino_ratio = calculate_sortino_ratio(returns, periods_per_year)
     profit_factor = calculate_profit_factor(winning_trades, losing_trades)
     expectancy = calculate_expectancy(completed_trades)
     average_holding_period = sum(
@@ -761,7 +776,7 @@ def run_matrix_replay(config):
         start_date=ordered_dates[0],
         end_date=ordered_dates[-1],
     )
-    volatility = calculate_annualized_volatility(returns)
+    volatility = calculate_annualized_volatility(returns, periods_per_year)
     monthly_returns = build_monthly_returns(equity_curve_points)
     annual_returns = build_annual_returns(equity_curve_points)
     calmar = calculate_calmar_ratio(cagr, max_drawdown)
@@ -769,7 +784,7 @@ def run_matrix_replay(config):
     benchmark_curve = []
     benchmark_return_pct = None
     try:
-        benchmark_df = get_historical_data(benchmark_symbol, period=period, start=start_date, end=end_date)
+        benchmark_df = get_historical_data(benchmark_symbol, period=period, interval=interval, start=start_date, end=end_date)
         benchmark_valid_rows = get_valid_close_rows(benchmark_df)
         if len(benchmark_valid_rows) > 1:
             benchmark_start = float(benchmark_valid_rows.iloc[0]["close"])

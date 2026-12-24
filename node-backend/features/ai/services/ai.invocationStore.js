@@ -1,3 +1,4 @@
+const { createAiBudgetCoordinator } = require("./ai.budget");
 const defaultPrisma = require("../../../services/prisma");
 
 function startOfUtcDay(now = new Date()) {
@@ -130,6 +131,7 @@ function createAiInvocationStore({ prisma = defaultPrisma, logger = console } = 
         db.aiInvocation.create({
           data: {
             requestId: record.requestId || null,
+            budgetReservationId: record.budgetReservationId || null,
             userId: record.userId || null,
             userIds: record.userIds || undefined,
             featureType: record.featureType,
@@ -383,6 +385,7 @@ function createAiInvocationStore({ prisma = defaultPrisma, logger = console } = 
   }
 
   return {
+    budgetCoordinator: createAiBudgetCoordinator({ prisma }),
     create,
     getDailyUsage,
     getDailyFeatureUsage,

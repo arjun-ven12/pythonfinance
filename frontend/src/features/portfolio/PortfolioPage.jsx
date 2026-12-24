@@ -1,3 +1,5 @@
+import { FeatureAccess } from "../subscriptions/FeatureAccess";
+import { useEntitlements } from "../subscriptions/entitlementContext";
 import SummaryPanel from "../../components/dashboard/SummaryPanel";
 import RiskDashboard from "../../components/risk/RiskTab";
 import PortfolioCopilotPanel from "./components/PortfolioCopilotPanel";
@@ -75,6 +77,8 @@ export default function PortfolioPage({
     portfolioSection,
     setPortfolioSection,
   } = portfolio;
+  const platform = useEntitlements();
+  const canConstruct = !platform || platform.capabilities?.features["portfolio.construction"].allowed;
   return (
         <>
           <section className="portfolio-section-header">
@@ -96,7 +100,7 @@ export default function PortfolioPage({
             </div>
           </section>
 
-          <PortfolioCopilotPanel />
+          {canConstruct && <PortfolioCopilotPanel />}
 
           {portfolioSection === "Overview" && (
             <>
@@ -509,6 +513,7 @@ export default function PortfolioPage({
           )}
 
           {portfolioSection === "Construction" && (
+            <FeatureAccess feature="portfolio.construction">
             <section className="alerts-panel portfolio-construction-panel">
               <div className="alerts-panel-header">
                 <div>
@@ -784,6 +789,7 @@ export default function PortfolioPage({
                 </article>
               </section>
             </section>
+            </FeatureAccess>
           )}
 
           {portfolioSection === "Risk" && (

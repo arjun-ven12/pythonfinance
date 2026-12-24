@@ -27,6 +27,9 @@ enum TradeStatus {
 }
 
 enum OrderType {
+  STOP
+  STOP_LIMIT
+  TRAILING_STOP
   MARKET
   LIMIT
 }
@@ -107,6 +110,8 @@ enum MemoryEmbeddingStatus {
 }
 
 enum BrokerExecutionMode {
+  INTERNAL_PAPER
+  LIVE_AUTONOMOUS
   READ_ONLY
   PAPER_BROKER
   LIVE_DRY_RUN
@@ -568,6 +573,10 @@ model Watchlist {
 }
 
 model User {
+  subscription                     UserSubscription?
+  featureOverrides                 UserFeatureOverride[]
+  usageReservations                UsageReservation[]
+  onboardingProfile                OnboardingProfile?
   id                               String                       @id @default(uuid())
   name                             String
   email                            String                       @unique
@@ -632,7 +641,11 @@ model User {
   playbookExports                  PlaybookExport[]
   playbookVersions                 PlaybookVersion[]
   playbookRecommendations          PlaybookRecommendation[]
+  executionControl                 ExecutionControl?
+  executionIntents                 ExecutionIntent[]
+  executionEvents                  ExecutionEvent[]
   aiInvocations                    AiInvocation[]
+  aiBudgetReservations             AiBudgetReservation[]
   strategyComparisons              StrategyComparison[]
   strategyParameterSweeps          StrategyParameterSweep[]
   strategyDeploymentSets           StrategyDeploymentSet[]
@@ -663,6 +676,7 @@ model User {
   memoryBehaviorPatterns           UserBehaviorPattern[]
   memoryPersonalizationSettings    MemoryPersonalizationSetting?
   scanJobs                         ScanJob[]
+  mobileDevices                    MobileDevice[]
   refreshTokens                    RefreshToken[]
   pageAccessEntries                UserPageAccess[]             @relation("UserPageAccessSubject")
   pageAccessUpdates                UserPageAccess[]             @relation("UserPageAccessUpdatedBy")
@@ -676,6 +690,7 @@ model User {
 }
 
 model AiInvocation {
+  budgetReservationId String?
   id                 String   @id @default(uuid())
   requestId          String?
   userId             String?
@@ -727,6 +742,7 @@ model AiInvocation {
   @@index([status, createdAt])
   @@index([model, createdAt])
   @@index([requestId])
+  @@index([budgetReservationId])
 }
 
 model UserPageAccess {
@@ -2221,6 +2237,7 @@ model BrokerOrder {
   broker            String
   brokerOrderId     String?
   clientOrderId     String
+  activeApprovalKey String? @unique
   mode              BrokerExecutionMode
   symbol            String
   side              TradeSide
@@ -2290,4 +2307,234 @@ model EngineStatus {
   status    Json
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+}
+
+model RuntimeLease {
+  key       String   @id
+  owner     String
+  expiresAt DateTime
+
+  @@index([expiresAt])
+}
+
+model AiBudgetReservation {
+  id          String   @id @default(uuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  featureType String
+  day         DateTime
+  tokens      Int
+  costUsd     Decimal  @db.Decimal(18, 8)
+  status      String   @default("RESERVED")
+  expiresAt   DateTime
+  createdAt   DateTime @default(now())
+
+  @@index([userId, day])
+  @@index([status, expiresAt])
+}
+
+model ExecutionControl {
+  userId              String   @id
+  user                User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  mode                String   @default("PAPER_AUTONOMOUS")
+  status              String   @default("DISABLED")
+  generation          Int      @default(0)
+  policy              Json
+  authorization       Json?
+  accountId           String?
+  currency            String?
+  snapshot            Json?
+  lastReconciledAt     DateTime?
+  baselineEquity      Float?
+  dayStartEquity      Float?
+  equityDay           String?
+  highWaterEquity     Float?
+  lastError           String?
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+}
+
+model ExecutionIntent {
+  id                  String   @id @default(uuid())
+  userId              String
+  user                User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  idempotencyKey      String
+  mode                String
+  accountId           String
+  symbol              String
+  side                TradeSide
+  quantity            Float
+  orderType           String
+  limitPrice          Float?
+  stopPrice           Float?
+  targetPrice         Float?
+  strategyVersionId   String?
+  approvalId          String?
+  orderId             String?
+  parentIntentId      String?
+  purpose             String   @default("ENTRY")
+  state               String   @default("PREPARED")
+  filledQuantity      Float    @default(0)
+  reservedNotional     Float    @default(0)
+  protectionState     String   @default("NONE")
+  request             Json
+  riskDecision        Json?
+  lastSyncedAt        DateTime?
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  @@unique([userId, idempotencyKey])
+  @@index([userId, state])
+  @@index([userId, accountId, createdAt])
+  @@index([parentIntentId])
+}
+
+model ExecutionEvent {
+  id          String   @id @default(uuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  intentId    String?
+  eventType   String
+  severity    String   @default("INFO")
+  message     String
+  payload     Json?
+  createdAt   DateTime @default(now())
+
+  @@index([userId, createdAt])
+}
+
+
+model MobileDevice {
+  id String @id @default(uuid())
+  userId String
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  installationId String
+  sessionId String
+  pushToken String @unique
+  enabled Boolean @default(true)
+  preferences Json @default("{}")
+  updatedAt DateTime @updatedAt
+  deliveries MobilePushDelivery[]
+  @@unique([userId, installationId])
+  @@index([sessionId])
+}
+
+model MobilePushDelivery {
+  id String @id @default(uuid())
+  deviceId String
+  device MobileDevice @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  alertId String
+  category String
+  status String @default("PENDING")
+  attempts Int @default(0)
+  ticketId String?
+  nextAttemptAt DateTime @default(now())
+  createdAt DateTime @default(now())
+  @@unique([deviceId, alertId])
+  @@index([status, nextAttemptAt])
+}
+
+enum SubscriptionState {
+  ACTIVE
+  TRIALING
+  PAST_DUE
+  CANCELLED
+  EXPIRED
+}
+
+model SubscriptionPlan {
+  key          String             @id
+  name         String
+  limits       Json
+  subscriptions UserSubscription[]
+  entitlements PlanEntitlement[]
+}
+
+model PlatformFeature {
+  key           String @id
+  available     Boolean
+  entitlements  PlanEntitlement[]
+  overrides     UserFeatureOverride[]
+}
+
+model PlanEntitlement {
+  planKey    String
+  featureKey String
+  plan       SubscriptionPlan @relation(fields: [planKey], references: [key], onDelete: Cascade)
+  feature    PlatformFeature @relation(fields: [featureKey], references: [key], onDelete: Cascade)
+  @@id([planKey, featureKey])
+}
+
+model UserSubscription {
+  userId         String @id
+  user           User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  planKey        String
+  plan           SubscriptionPlan @relation(fields: [planKey], references: [key])
+  state          SubscriptionState
+  interval       String
+  provider       String
+  customerId     String
+  subscriptionId String
+  revision       BigInt
+  periodEnd      DateTime
+  cancelAtEnd    Boolean @default(false)
+  updatedAt      DateTime @updatedAt
+  @@unique([provider, subscriptionId])
+  @@unique([provider, customerId])
+}
+
+model BillingEvent {
+  provider    String
+  eventId     String
+  userId      String
+  type        String
+  disposition String
+  receivedAt  DateTime @default(now())
+  @@id([provider, eventId])
+  @@index([userId, receivedAt])
+}
+
+model UserFeatureOverride {
+  userId      String
+  featureKey  String
+  user        User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  feature     PlatformFeature @relation(fields: [featureKey], references: [key], onDelete: Cascade)
+  allowed     Boolean
+  expiresAt   DateTime
+  reason      String
+  @@id([userId, featureKey])
+}
+
+model SubscriptionAudit {
+  id          String @id @default(uuid())
+  actorId     String
+  action      String
+  target      String
+  details     Json
+  createdAt   DateTime @default(now())
+  @@index([createdAt])
+}
+
+model UsageReservation {
+  id          String @id @default(uuid())
+  userId      String
+  user        User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  bucket      String
+  requestKey  String
+  inputHash   String
+  amount      Int
+  periodStart DateTime
+  state       String
+  expiresAt   DateTime
+  createdAt   DateTime @default(now())
+  @@unique([userId, bucket, requestKey])
+  @@index([userId, bucket, periodStart, state])
+  @@index([userId, bucket, state, expiresAt])
+}
+
+model OnboardingProfile {
+  userId      String @id
+  user        User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  answers     Json
+  updatedAt   DateTime @updatedAt
 }

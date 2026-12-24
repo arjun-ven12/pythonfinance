@@ -15,6 +15,7 @@ const {
 const { buildRegimeBreakdown } = require("./strategyConditioningService");
 
 function createStrategyLabService({
+  entitlements,
   appendOutput,
   getBacktestSymbols,
   getProcessFailureMessage,
@@ -931,7 +932,12 @@ function resolveExecutableStrategyJson(settings = {}, experiment = {}) {
   if (settings.strategyJson) {
     try {
       validateStrategyDsl(settings.strategyJson);
-      return settings.strategyJson;
+      const strategyJson = structuredClone(settings.strategyJson);
+      const keys = ["emaFast", "emaSlow", "rsiThreshold", "signalThreshold", "atrStopMultiple", "atrTakeProfitMultiple", "trailingStopAtrMultiple"];
+      for (const key of keys) if (settings[key] != null) strategyJson.executable.parameters[key] = Number(settings[key]);
+      if (settings.riskPerTrade != null) strategyJson.executable.positionSizing.riskPerTrade = Number(settings.riskPerTrade);
+      if (settings.primaryTimeframe) strategyJson.executable.timeframe.primary = settings.primaryTimeframe;
+      return strategyJson;
     } catch (_error) {
       // Older saved experiments may contain a partial executable object. Recompile
       // from the builder settings so Python receives the full canonical contract.
@@ -1546,7 +1552,7 @@ function getStrategyComparisonWinner(leftExperiment, rightExperiment, leftRun, r
     spawn,
   });
   const { runRegimeAnalysis } = createRegimeAnalysisService({ prisma });
-  const { runMonteCarloStress } = createMonteCarloService({ prisma });
+  const { runMonteCarloStress } = createMonteCarloService({ prisma, entitlements });
   const { getStrategyLeaderboard } = createStrategyLeaderboardService({ prisma, strategyStorage });
   const { getStrategyMemory } = createStrategyMemoryService({ prisma, strategyStorage });
   const { simulateStrategyPortfolio } = createPortfolioSimulationService({ prisma });

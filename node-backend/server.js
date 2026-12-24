@@ -1,3 +1,7 @@
+const { createExecutionController } = require("./features/execution/services/executionController");
+const { createLiveLifecycle } = require("./features/execution/services/liveLifecycle");
+const { createExecutionRunner } = require("./features/execution/services/executionRunner");
+const { createExecutionRouter } = require("./features/execution/routes/execution.routes");
 // Loads settings from .env
 
 // Loads settings from .env
@@ -5,7 +9,11 @@ require("dotenv").config();
 
 const express = require("express");
 const cookieParser = require("cookie-parser");
-const { spawn } = require("child_process");
+const { spawn } = require("./services/managedProcess");
+const { createRuntimeLeaseService } = require("./services/runtimeLease");
+const { createSessionCalendar } = require("./services/sessionCalendar");
+const { createBackgroundWorker } = require("./services/backgroundWorker");
+const { createPositionProtectionService } = require("./features/automation/services/positionProtection.service");
 const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
@@ -173,6 +181,11 @@ const tradeRepository = require("./repositories/tradeRepository");
 const settingsRepository = require("./repositories/settingsRepository");
 const alertRepository = require("./repositories/alertRepository");
 const prisma = require("./services/prisma");
+const { createEntitlements } = require("./features/subscriptions/entitlements");
+const { createUsage } = require("./features/subscriptions/usage");
+const { createBilling, loadBillingProvider } = require("./features/subscriptions/billing");
+const { createSubscriptionRouter } = require("./features/subscriptions/routes");
+const { createApiPolicy, guardRouter } = require("./features/subscriptions/apiPolicy");
 const {
   encryptionDiagnostics,
   validateEncryptionConfiguration,
@@ -293,6 +306,14 @@ app.post(
 );
 app.use(createCorsMiddleware());
 app.use(cookieParser());
+const entitlements = createEntitlements({ prisma });
+const usage = createUsage({ prisma, entitlements });
+const billing = createBilling({ prisma, provider: loadBillingProvider() });
+const hasBrokerAccess = async (userId) => (await entitlements.getContext(userId)).features["integrations.broker"].allowed;
+const authorizeAlertDelivery = (userId) => entitlements.assert(userId, "trading.monitoring");
+app.post("/api/billing/webhook", express.raw({ type: "application/json", limit: "256kb" }), async (req, res) => {
+  res.json(await billing.webhook(req.body, req.headers));
+});
 app.use(express.json({ limit: "1mb" }));
 app.use(dataSourceHeaders);
 app.use(createCsrfProtectionMiddleware());
@@ -308,10 +329,16 @@ const preTradeAnalyzerPath = path.join(pythonEngineDir, "pre_trade_analyzer.py")
 const ibkrConnectionTestPath = path.join(pythonEngineDir, "ibkr_connection_test.py");
 const ibkrBrokerActionPath = path.join(pythonEngineDir, "ibkr_broker_action.py");
 const schedulerControllers = new Map();
-const scanJobService = createScanJobService({ prisma });
+let unifiedExecution = null;
+const leaseService = createRuntimeLeaseService({ prisma });
+const marketSessionOpen = createSessionCalendar({ getPythonPath, pythonEngineDir });
+const scanJobService = createScanJobService({ prisma, authorize: async (job) => {
+  await entitlements.assert(job.userId, "market.scanner");
+  if (job.type === "SCHEDULED") await entitlements.assert(job.userId, "trading.automation");
+} });
 const adminService = createAdminService({ prisma });
 const aiInvocationStore = createAiInvocationStore({ prisma });
-const aiService = createAIService({ invocationStore: aiInvocationStore });
+const aiService = createAIService({ invocationStore: aiInvocationStore, entitlements, usage });
 const aiObservabilityRepository = createAiObservabilityRepository({ prisma });
 const aiObservabilityService = createAiObservabilityService({ repository: aiObservabilityRepository });
 const memoryIngestionService = createMemoryIngestionService({ prisma });
@@ -1110,7 +1137,7 @@ const ibkrAdapter = createIbkrAdapter({
   runIbkrBrokerAction,
   runIbkrConnectionTest,
 });
-const moomooAdapter = createMoomooAdapter({});
+const moomooAdapter = createMoomooAdapter({ allowLiveDispatch: () => false });
 const brokerAdapterRegistry = createBrokerAdapterRegistry({
   adapters: {
     IBKR: ibkrAdapter,
@@ -1161,6 +1188,7 @@ const {
   stop: stopMarketDataService,
 } = createMarketDataService({
   appendOutput,
+  allowBroker: hasBrokerAccess,
   brokerAdapterRegistry,
   getPythonPath,
   parseJsonOutput,
@@ -1274,12 +1302,16 @@ const {
   writeEngineStatus,
   writeUserSafetyStatus,
 } = createEngineRuntimeService({
+  entitlements,
+  leaseService,
+  marketSessionOpen,
   getDefaultExecutionSettings,
   getDefaultMarketUniverseSettings,
   getExecutionSettingsFromRequest,
   getMarketUniverseSettingsFromRequest,
   getPlaybookSourceData,
-  getPortfolioForUser,
+  getPortfolioForUser: (userId) => unifiedExecution ? unifiedExecution.getStrategyPortfolio(userId) : getPortfolioForUser(userId),
+  resolveExecutionStrategy: (userId, strategy) => resolveExecutionStrategy(userId, strategy),
   getPythonAiGatewayEnv,
   getPythonPath,
   getRequestedScanSymbols,
@@ -1288,7 +1320,7 @@ const {
   getTradingHorizon,
   normalizeScanMetadata,
   parseScanArtifacts,
-  persistCompletedScan: (args) => persistCompletedScan({ ...args, memoryIngestionService }),
+  persistCompletedScan: (args) => persistCompletedScan({ ...args, memoryIngestionService, authorizeAlerts: authorizeAlertDelivery }),
   processAutonomousPaperTrades: (args) =>
     autonomousPaperTradingService
       ? autonomousPaperTradingService.processEligibleApprovals(args)
@@ -1307,6 +1339,7 @@ const {
 let brokerService = null;
 
 const liveExecutionGuard = createLiveExecutionGuardService({
+  authorizeLive: (userId) => entitlements.assert(userId, "trading.live"),
   auditRepository: brokerExecutionAuditRepository,
   getDefaultExecutionSettings,
   getBrokerCapabilities: async (userId) => {
@@ -1378,6 +1411,7 @@ const {
   sanitizeBacktestConfig,
   simulateStrategyPortfolio,
 } = createStrategyLabService({
+  entitlements,
   appendOutput,
   getBacktestSymbols,
   getProcessFailureMessage,
@@ -1433,6 +1467,7 @@ const {
   persistPaperExecutionResult,
   runPaperOrder,
 } = createPaperExecutionService({
+  getQuote,
   appendOutput,
   appendPaperExecution,
   ensureLedgerInitialized,
@@ -1453,6 +1488,8 @@ const {
 const {
   runPreTradeAnalysis,
 } = createPreTradeService({
+  getQuote,
+  getPythonAiGatewayEnv,
   appendOutput,
   getDefaultExecutionSettings,
   getPortfolioForUser,
@@ -1472,6 +1509,22 @@ const {
 });
 
 autonomousPaperTradingService = createAutonomousPaperTradingService({
+  leaseService,
+  shouldRun: async (userId) => {
+    const { features } = await entitlements.getContext(userId);
+    return features["trading.automation"].allowed && features["trading.paper"].allowed &&
+      (!unifiedExecution || await unifiedExecution.shouldRunPaper(userId));
+  },
+  beforeOrder: async (userId, approval) => {
+    await entitlements.assert(userId, "trading.automation");
+    await entitlements.assert(userId, "trading.paper");
+    return unifiedExecution?.paperRisk(userId, approval);
+  },
+  allocateOrder: (userId, approval) => unifiedExecution ? unifiedExecution.allocatePaper(userId, approval) : approval,
+  onExecuted: (userId, approval, result) => unifiedExecution.event(userId, "PAPER_ORDER_FILLED", "Autonomous paper entry filled.", "INFO", { symbol: approval.symbol, side: approval.side, quantity: result.trade.quantity, fillPrice: result.trade.fill_price }),
+  getSignalCutoff: async (userId) => { const c = unifiedExecution && await unifiedExecution.control(userId); return c ? new Date(Date.now() - c.policy.maxSignalAgeMs) : null; },
+  onFailure: async (userId, error) => { if (!["MARKET_CLOSED", "STALE_SIGNAL"].includes(error.code) && unifiedExecution && await unifiedExecution.control(userId)) await unifiedExecution.suspend(userId, error.message, error.code || "PAPER_ORDER_FAILED"); },
+  readResolvedBrokerConfig: (userId) => brokerConfigService.readResolvedBrokerConfig(userId),
   getDefaultExecutionSettings,
   getRequestOrderPayload,
   persistPaperExecutionResult,
@@ -1499,6 +1552,7 @@ const brokerPaperExecutionService = createBrokerPaperExecutionService({
 });
 
 const tradingSessionService = createTradingSessionService({
+  allowBroker: hasBrokerAccess,
   brokerConfigService,
   brokerPaperExecutionService,
   brokerService,
@@ -1547,6 +1601,11 @@ const {
   buildTrade,
 } = createTradesService();
 
+app.get("/healthz", async (_req, res) => {
+  try { await prisma.run((db) => db.$queryRaw`SELECT 1`); res.json({ status: "ok", database: "available", liveDispatchGate: false }); }
+  catch { res.status(503).json({ status: "unavailable", database: "unavailable" }); }
+});
+
 app.get("/", (req, res) => {
   res.json({ message: "Trading dashboard backend running" });
 });
@@ -1581,19 +1640,66 @@ app.post(
     } catch (error) {
       res.status(error.statusCode || error.status || 500).json({
         error: error.message,
+        code: error.code,
         details: error.details || null,
       });
     }
   }
 );
 
+app.use("/api/auth/mobile", require("./features/mobile/mobileAuth.routes"));
 app.use("/api/auth", authRoutes);
 app.use("/api/demo", requireDemoAccess, blockDemoMutation, createDemoRouter());
 
 // Login and registration are the only public API endpoints.
 // Every API route mounted below this line requires a valid JWT.
+async function resolveExecutionStrategy(userId, strategy) {
+  const c = unifiedExecution && await unifiedExecution.control(userId);
+  if (!c || c.status === "DISABLED" || c.policy.strategyVersionIds.includes(strategy.strategyVersionId)) return strategy;
+  const version = await prisma.run((db) => db.strategyVersion.findFirst({ where: { userId, id: { in: c.policy.strategyVersionIds }, deploymentStatus: "ACTIVE" }, include: { experiment: true }, orderBy: { activatedAt: "desc" } }));
+  if (!version) throw new Error("No approved execution strategy is active.");
+  const hydrated = strategyStorage.hydrateStrategyVersionRecord(version);
+  return { active: true, strategyVersionId: version.id, experimentId: version.experimentId, version: version.version,
+    name: version.experiment.name, settings: hydrated.settingsJson, strategyJson: hydrated.strategyJson };
+}
+async function startExecutionScheduler(userId, policy) {
+  if ((await readEngineStatus(userId)).is_running) return;
+  const active = await resolveExecutionStrategy(userId, await readActiveStrategyConfig(userId));
+  const executionSettings = { ...getDefaultExecutionSettings(), ...(await readUserSetting(userId, "execution_settings", {})), execution_mode: "FULL_AUTOMATION" };
+  await writeUserSetting(userId, "execution_settings", executionSettings);
+  return startScheduler({ userId, interval: "5min", limit: policy.symbols.length, marketHoursOnly: true,
+    horizon: "SWING", symbols: policy.symbols, marketUniverseSettings: { ...getDefaultMarketUniverseSettings(), market: policy.markets.length === 1 ? policy.markets[0] : "BOTH", include_sgx: policy.markets.includes("SG") },
+    executionSettings, portfolioState: (await unifiedExecution.getStrategyPortfolio(userId)).ledgerState,
+    strategyConfig: await buildScannerStrategyConfig(active, userId) });
+}
+unifiedExecution = createExecutionController({
+  prisma, leaseService, authorizeLive: (userId) => entitlements.assert(userId, "trading.live"),
+  env: { ...process.env, LIVE_TRADING_ENABLED: "false" },
+  getAdapter: (userId) => brokerAdapterRegistry.getAdapter(userId, "MOOMOO"),
+  getBrokerInput: async (userId) => {
+    const resolved = await brokerConfigService.readResolvedBrokerConfig(userId);
+    return { ...resolved.config, provider: resolved.provider, executionMode: resolved.executionMode,
+      ...(await brokerSecretService.getBrokerSecret(userId, "MOOMOO") || {}) };
+  },
+  getPortfolioForUser, getQuote, marketSessionOpen, readUserSetting, writeUserSetting,
+  getApprovedStrategy: async (userId, id) => Boolean(id && await prisma.run((db) => db.strategyVersion.findFirst({ where: { id, userId, deploymentStatus: "ACTIVE" }, select: { id: true } }))),
+  startPaperScheduler: startExecutionScheduler,
+  notify: async (userId, message) => {
+    const alert = await require("./repositories/alertRepository").upsertAlert(userId, { category: "RISK", source: "SYSTEM", severity: message.severity, symbol: "SYSTEM", title: message.eventType, message: message.message });
+    await alertDeliveryService.queueAlertDelivery(userId, alert);
+  },
+});
+const liveLifecycle = createLiveLifecycle({ controller: unifiedExecution, prisma, leaseService, marketSessionOpen });
+const executionRunner = createExecutionRunner({ controller: unifiedExecution, lifecycle: liveLifecycle, prisma, readEngineStatus, startScheduler: startExecutionScheduler });
+
 app.use("/api", authMiddleware);
 app.use("/api", requireVerifiedUser);
+app.use("/api", createSubscriptionRouter({
+  prisma, entitlements, billing, requireAdmin: requireRole(USER_ROLES.LEVEL_3_OWNER_ADMIN),
+}));
+app.use("/api", createApiPolicy(entitlements));
+app.use("/api/mobile", require("./features/mobile/mobile.routes"));
+app.use("/api/execution", requirePageAccess(PAGE_KEYS.BROKER), createExecutionRouter({ controller: unifiedExecution, lifecycle: liveLifecycle, prisma }));
 app.use("/api", createMemoryRouter({
   queryService: memoryQueryService,
   embeddingService: memoryEmbeddingService,
@@ -1668,7 +1774,7 @@ app.use("/api", createSystemRouter({
   }),
 }));
 
-app.use("/api", requirePageAccess(PAGE_KEYS.SCANNER), createScansRouter({
+app.use("/api", guardRouter(createScansRouter({
   computeSignalChanges,
   normalizeRawOpportunity,
   normalizeStoredOpportunity,
@@ -1680,21 +1786,22 @@ app.use("/api", requirePageAccess(PAGE_KEYS.SCANNER), createScansRouter({
   validateSymbol,
   withJsonFallback,
   withPrismaSource,
-}));
+}), requirePageAccess(PAGE_KEYS.SCANNER)));
 app.use("/api/validation", requirePageAccess(PAGE_KEYS.VALIDATION), validationRoutes);
-app.use("/api", requirePageAccess(PAGE_KEYS.ALERTS), createNotificationsRouter({
+app.use("/api", guardRouter(createNotificationsRouter({
+  usage,
   alertDeliveryService,
   alertRepository,
   readAlertsForApi,
-}));
-app.use("/api", requirePageAccess(PAGE_KEYS.APPROVALS), createProposedTradesRouter({
+}), requirePageAccess(PAGE_KEYS.ALERTS)));
+app.use("/api", guardRouter(createProposedTradesRouter({
   proposedTradeToOrder,
   readProposedOrdersForApi,
   syncApprovalRequestsFromProposedOrders,
   syncProposedTradesFromJson,
   updateProposedTrade,
-}));
-app.use("/api", requirePageAccess(PAGE_KEYS.PORTFOLIO), createPortfolioRouter({
+}), requirePageAccess(PAGE_KEYS.APPROVALS)));
+app.use("/api", guardRouter(createPortfolioRouter({
   aiRateLimiter,
   buildPortfolioConstruction,
   buildRiskDashboardFromDatabase,
@@ -1710,16 +1817,16 @@ app.use("/api", requirePageAccess(PAGE_KEYS.PORTFOLIO), createPortfolioRouter({
   portfolioCopilotService,
   portfolioAdvisorService,
   portfolioProposalService,
-}));
-app.use("/api", requirePageAccess(PAGE_KEYS.RESEARCH), createResearchRouter({
+}), requirePageAccess(PAGE_KEYS.PORTFOLIO)));
+app.use("/api", guardRouter(createResearchRouter({
   aiRateLimiter,
   researchCopilotService,
   researchWorkspaceService,
-}));
+}), requirePageAccess(PAGE_KEYS.RESEARCH)));
 app.use("/api", createTradingRouter({
   tradingSessionService,
 }));
-app.use("/api", requirePageAccess(PAGE_KEYS.APPROVALS), createApprovalsRouter({
+app.use("/api", guardRouter(createApprovalsRouter({
   buildApprovalRequestData,
   buildApprovalTradeEditData,
   createApprovalRequestRecord,
@@ -1738,8 +1845,8 @@ app.use("/api", requirePageAccess(PAGE_KEYS.APPROVALS), createApprovalsRouter({
   syncApprovalRequestsFromProposedOrders,
   transitionApprovalRequest,
   updateApprovalRequestRecord,
-}));
-app.use("/api", requirePageAccess(PAGE_KEYS.SETTINGS), createSettingsRouter({
+}), requirePageAccess(PAGE_KEYS.APPROVALS)));
+app.use("/api", guardRouter(createSettingsRouter({
   getDefaultExecutionSettings,
   getDefaultMarketUniverseSettings,
   getExecutionSettingsFromRequest,
@@ -1751,8 +1858,8 @@ app.use("/api", requirePageAccess(PAGE_KEYS.SETTINGS), createSettingsRouter({
   withPrismaSource,
   writeUserSafetyStatus,
   writeUserSetting,
-}));
-app.use("/api", requirePageAccess(PAGE_KEYS.SETTINGS), createStockUniversesRouter({
+}), requirePageAccess(PAGE_KEYS.SETTINGS)));
+app.use("/api", guardRouter(createStockUniversesRouter({
   addStockUniverseMembers,
   createStockUniverse,
   deleteStockUniverse,
@@ -1760,12 +1867,12 @@ app.use("/api", requirePageAccess(PAGE_KEYS.SETTINGS), createStockUniversesRoute
   listStockUniverses,
   removeStockUniverseMember,
   updateStockUniverse,
-}));
-app.use("/api", requirePageAccess(PAGE_KEYS.WATCHLIST), createWatchlistRouter({
+}), requirePageAccess(PAGE_KEYS.SETTINGS)));
+app.use("/api", guardRouter(createWatchlistRouter({
   validateSymbol,
   watchlistRepository,
-}));
-app.use("/api", requirePageAccess(PAGE_KEYS.BROKER), createBrokerRouter({
+}), requirePageAccess(PAGE_KEYS.WATCHLIST)));
+app.use("/api", guardRouter(createBrokerRouter({
   brokerConfigService,
   brokerSecretService,
   brokerPaperExecutionService,
@@ -1777,7 +1884,7 @@ app.use("/api", requirePageAccess(PAGE_KEYS.BROKER), createBrokerRouter({
   runIbkrConnectionTest,
   syncLedgerFromBrokerAccount,
   writeUserIbkrConfig,
-}));
+}), requirePageAccess(PAGE_KEYS.BROKER)));
 app.use("/api", createMarketDataRouter({
   getChartPeriod,
   getMetrics: getMarketDataMetrics,
@@ -1794,12 +1901,12 @@ app.use("/api", createAiRouter({
   requireAdmin: requireRole(USER_ROLES.LEVEL_3_OWNER_ADMIN),
   observabilityService: aiObservabilityService,
 }));
-app.use("/api", requirePageAccess(PAGE_KEYS.TRADES), createTradesRouter({
+app.use("/api", guardRouter(createTradesRouter({
   buildTrade,
   recordManualTrade,
   tradeRepository,
   withPrismaSource,
-}));
+}), requirePageAccess(PAGE_KEYS.TRADES)));
 app.use("/api", createEngineRouter({
   allowedIntervals,
   buildDataHealth,
@@ -1825,7 +1932,7 @@ app.use("/api", createEngineRouter({
   writeEngineStatus,
   writeUserSetting,
 }));
-app.use("/api", requirePageAccess(PAGE_KEYS.PLAYBOOK), createPlaybookRouter({
+app.use("/api", guardRouter(createPlaybookRouter({
   aiRateLimiter,
   compareVersions,
   convertRecommendationToDraft,
@@ -1843,8 +1950,10 @@ app.use("/api", requirePageAccess(PAGE_KEYS.PLAYBOOK), createPlaybookRouter({
   reviewRecommendation,
   sendPlaybookExport,
   syncPlaybook,
-}));
-app.use("/api", requirePageAccess(PAGE_KEYS.STRATEGY_LAB), createStrategyLabRouter({
+}), requirePageAccess(PAGE_KEYS.PLAYBOOK)));
+app.use("/api", guardRouter(createStrategyLabRouter({
+  entitlements,
+  usage,
   activateStrategyVersion,
   answerStrategyQuestion,
   answerResearchQuestion,
@@ -1900,34 +2009,83 @@ app.use("/api", requirePageAccess(PAGE_KEYS.STRATEGY_LAB), createStrategyLabRout
   matrixAdvisorService,
   matrixProposalService,
   memoryIngestionService,
-}));
-app.use("/api", requirePageAccess(PAGE_KEYS.APPROVALS), createPaperExecutionRouter({
+}), requirePageAccess(PAGE_KEYS.STRATEGY_LAB)));
+app.use("/api", guardRouter(createPaperExecutionRouter({
   getApprovalRequestById,
   getDecisionNote,
   getRequestOrderPayload,
   persistPaperExecutionResult,
   runPaperOrder,
-}));
-app.use("/api", requirePageAccess(PAGE_KEYS.APPROVALS), createPreTradeRouter({
+}), requirePageAccess(PAGE_KEYS.APPROVALS)));
+app.use("/api", guardRouter(createPreTradeRouter({
   runPreTradeAnalysis,
-}));
+}), requirePageAccess(PAGE_KEYS.APPROVALS)));
 app.use(
   "/api",
-  requirePageAccess(PAGE_KEYS.ADMIN_DASHBOARD),
-  requireRole(USER_ROLES.LEVEL_3_OWNER_ADMIN),
-  createAdminRouter({
-    adminService,
-    getMarketDataMetrics,
-  })
+  guardRouter(createAdminRouter({ adminService, getMarketDataMetrics }),
+    requirePageAccess(PAGE_KEYS.ADMIN_DASHBOARD), requireRole(USER_ROLES.LEVEL_3_OWNER_ADMIN))
 );
+
+const positionProtectionService = createPositionProtectionService({
+  prisma, leaseService, getPortfolioForUser, getQuote, readUserSetting, marketSessionOpen,
+  onFailure: async (userId, error) => { if (await unifiedExecution.control(userId)) await unifiedExecution.suspend(userId, error.message, "PAPER_PROTECTION_FAILED"); },
+  onExecuted: (userId, approval, result) => unifiedExecution.event(userId, "PAPER_ORDER_FILLED", "Autonomous protective paper exit filled.", "INFO", { symbol: approval.symbol, side: approval.side, quantity: result.trade.quantity, fillPrice: result.trade.fill_price }),
+  readResolvedBrokerConfig: (userId) => brokerConfigService.readResolvedBrokerConfig(userId),
+  runPaperOrder, persistPaperExecutionResult, getRequestOrderPayload,
+  appendMark: (userId, symbol, price) => prisma.run((db) => db.$transaction(async (tx) => {
+    await ledgerRepository.lockUserChain(tx, userId);
+    const last = await tx.transactionLedger.findFirst({ where: { userId, symbol, eventType: { in: ["BUY_FILL", "SELL_FILL", "POSITION_MARK_TO_MARKET"] } }, orderBy: [{ occurredAt: "desc" }, { id: "desc" }] });
+    if (last && Number(last.price) === price) return;
+    await ledgerRepository.appendEvents(tx, userId, [{ eventType: "POSITION_MARK_TO_MARKET", symbol, price, metadata: { lastPrice: price } }]);
+  })),
+});
+const backgroundWorker = createBackgroundWorker({
+  prisma, leaseService,
+  processExecution: async (userId) => {
+    const control = await unifiedExecution.control(userId);
+    if (!control || control.status === "DISABLED") return;
+    try {
+      await entitlements.assert(userId, control.mode === "PAPER_AUTONOMOUS" ? "trading.automation" : "trading.live");
+    } catch (error) {
+      if (!error.statusCode) throw error;
+      if (control.status === "ACTIVE") await unifiedExecution.suspend(userId, error.message, error.code);
+      return;
+    }
+    await executionRunner.tickUser(userId);
+  },
+  processAlerts: () => Promise.all([
+    alertDeliveryService.processDueDeliveries(null, { authorize: authorizeAlertDelivery }),
+    require("./features/mobile/mobilePush").processPushDeliveries({ authorize: authorizeAlertDelivery }),
+  ]),
+  processProtection: async (userId) => {
+    const { features } = await entitlements.getContext(userId);
+    if (features["trading.paper"].allowed) await positionProtectionService.processUser(userId);
+  },
+  processAutomation: (args) => autonomousPaperTradingService.processEligibleApprovals(args),
+  evaluateValidation: async (userId, options) => {
+    const { features } = await entitlements.getContext(userId);
+    if (features["research.regime"].allowed) await require("./services/validationService").evaluateValidationSignals(userId, options);
+  },
+  recoverSchedulers, recoverScanJobs: () => scanJobService.recoverInterruptedJobs(),
+  recoverMemoryWorker: async () => {
+    if (memoryEmbeddingConfig.enabled && (await memoryEmbeddingService.diagnostics()).storage.extension.available) memoryEmbeddingService.start();
+  },
+  processResearch: async (userId) => {
+    const { features } = await entitlements.getContext(userId);
+    if (!features["research.workspace"].allowed) return;
+    const projects = await prisma.run((db) => db.researchProject.findMany({ where: { userId, status: "MONITORING", reports: { none: { createdAt: { gt: new Date(Date.now() - 86400000) } } } }, orderBy: { updatedAt: "asc" }, take: 10, include: { reports: { orderBy: { createdAt: "desc" }, take: 1 } } }));
+    for (const project of projects) {
+      if (project.reports[0] && Date.now() - new Date(project.reports[0].createdAt).getTime() < 86400000) continue;
+      await researchWorkspaceService.changes(userId, project.id, { question: "Review changes and contradictory evidence since the last saved report." });
+    }
+  },
+});
+backgroundWorker.start();
 
 app.use(notFoundMiddleware);
 app.use(errorMiddleware);
 
-scanJobService.recoverInterruptedJobs().catch((error) => {
-  console.error(`Unable to reconcile interrupted scan jobs: ${error.message}`);
-});
-recoverSchedulers().catch((error) => {
+scanJobService.recoverInterruptedJobs().then(() => recoverSchedulers()).catch((error) => {
   console.error(`Unable to recover persisted engine schedulers: ${error.message}`);
 });
 
@@ -1964,6 +2122,7 @@ const httpServer = app.listen(PORT, (error) => {
 });
 
 const marketDataHub = createMarketDataHubService({
+  authorize: (userId) => entitlements.assert(userId, "market.data"),
   marketDataService: {
     getPriceHistory,
     getQuote,
@@ -1994,10 +2153,15 @@ function shutdown(signal) {
   void marketDataHub.stop();
   void stopMarketDataService();
   memoryEmbeddingService.stop();
+  void backgroundWorker.stop();
 
-  httpServer.close(() => {
-    process.exit(0);
-  });
+  httpServer.close();
+  Promise.allSettled([
+    require("./services/managedProcess").stopAll(),
+    backgroundWorker.stop(),
+    scanJobService.shutdown(),
+    stopMarketDataService(),
+  ]).then(() => prisma.$disconnect()).then(() => process.exit(0));
 
   setTimeout(() => {
     process.exit(1);

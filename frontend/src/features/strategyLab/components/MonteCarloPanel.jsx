@@ -1,3 +1,6 @@
+import { useState } from "react";
+import { useEntitlements } from "../../subscriptions/entitlementContext";
+
 function fmt(value, suffix = "%") {
   const number = Number(value);
   return Number.isFinite(number) ? `${number.toFixed(2)}${suffix}` : "Not measured";
@@ -9,21 +12,27 @@ export default function MonteCarloPanel({
   running,
   selectedExperiment,
 }) {
+  const { capabilities } = useEntitlements() || {};
+  const advanced = capabilities?.features["research.monte_carlo_advanced"].allowed &&
+    capabilities?.features["research.stress_testing"].allowed;
+  const maxPaths = capabilities?.limits.monteCarloPaths ?? 500;
+  const [paths, setPaths] = useState("");
+  const count = paths === "" ? Math.min(maxPaths, advanced ? 500 : 100) : Number(paths);
   const stress = result?.stressResult || selectedExperiment?.stressResults?.[0] || null;
 
   return (
     <section className="strategy-lab-card strategy-evidence-panel">
       <div className="alerts-panel-header">
         <div>
-          <p className="eyebrow">Stress test</p>
-          <h2>Monte Carlo execution stress</h2>
+          <h2>{advanced || !capabilities ? "Monte Carlo execution stress" : "Monte Carlo simulation"}</h2>
         </div>
+        {advanced && <label>Paths <input type="number" min="1" max={maxPaths} value={count} onChange={(event) => setPaths(event.target.value)} /></label>}
         <button
-          disabled={!selectedExperiment || running}
-          onClick={() => selectedExperiment && onRun(selectedExperiment.id)}
+          disabled={!selectedExperiment || running || !Number.isInteger(count) || count < 1 || count > maxPaths}
+          onClick={() => selectedExperiment && onRun(selectedExperiment.id, capabilities ? { simulationCount: count } : {})}
           type="button"
         >
-          {running ? "Simulating..." : "Run 500 Sims"}
+          {running ? "Simulating..." : `Run ${count} paths`}
         </button>
       </div>
       {stress ? (

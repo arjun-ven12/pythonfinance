@@ -2,10 +2,10 @@ const { requireUserId } = require("./ownership");
 
 const ACTIVE_STATUSES = ["QUEUED", "RUNNING"];
 
-async function lockUserJobType(transaction, userId, type) {
+async function lockUserJobType(transaction, userId) {
   if (typeof transaction.$executeRaw === "function") {
     await transaction.$executeRaw`
-      SELECT pg_advisory_xact_lock(hashtext(${`scan-job:${userId}:${type}`}))
+      SELECT pg_advisory_xact_lock(hashtext(${`scan-job:${userId}`}))
     `;
   }
 }
@@ -24,7 +24,6 @@ async function createJob(prisma, {
       const activeJob = await transaction.scanJob.findFirst({
         where: {
           userId: ownerId,
-          type,
           status: { in: ACTIVE_STATUSES },
         },
         orderBy: { createdAt: "desc" },
@@ -96,7 +95,7 @@ function updateOwnedJob(prisma, userId, jobId, data) {
 function markInterruptedJobs(prisma) {
   return prisma.run((db) =>
     db.scanJob.updateMany({
-      where: { status: { in: ACTIVE_STATUSES } },
+      where: { status: { in: ACTIVE_STATUSES }, timeoutAt: { lte: new Date() } },
       data: {
         status: "FAILED",
         finishedAt: new Date(),

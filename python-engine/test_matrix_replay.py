@@ -87,10 +87,11 @@ def build_strategy(strategy_version_id, name):
 
 
 class MatrixReplayTests(unittest.TestCase):
-    def run_replay(self, matrix_cells, strategies, signal_rule):
+    def run_replay(self, matrix_cells, strategies, signal_rule, expected_interval="1d"):
         prices = make_prices()
 
         def load_prices(symbol, **_kwargs):
+            self.assertEqual(_kwargs.get("interval"), expected_interval)
             return prices.copy()
 
         def signal(row, strategy_config=None, context=None):
@@ -125,6 +126,31 @@ class MatrixReplayTests(unittest.TestCase):
                     "initialCash": 100000,
                 }
             )
+
+    def test_weekly_replay_loads_weekly_prices_and_benchmark(self):
+        strategy = build_strategy("ver1", "Weekly")
+        strategy["strategyJson"]["executable"]["timeframe"] = {"primary": "1W"}
+        self.run_replay(
+            [{"key": "Technology::BULL_LOW_VOL", "selectedStrategyVersionId": "ver1",
+              "allocationPct": 50, "status": "ACTIVE"}],
+            [strategy], lambda *_args: {"signal": "HOLD", "confidence": 10, "reasons": []},
+            expected_interval="1wk",
+        )
+
+    def test_mixed_timeframe_replay_rejected_before_price_loading(self):
+        daily = build_strategy("ver1", "Daily")
+        weekly = build_strategy("ver2", "Weekly")
+        weekly["strategyJson"]["executable"]["timeframe"] = {"primary": "1W"}
+        with patch.object(matrix_replay, "get_historical_data") as load:
+            with self.assertRaisesRegex(ValueError, "share one primary timeframe"):
+                matrix_replay.run_matrix_replay({
+                    "strategies": [daily, weekly], "symbols": ["AAPL"],
+                    "matrix": [
+                        {"key": "one", "active": True, "selectedStrategyVersionId": "ver1"},
+                        {"key": "two", "active": True, "selectedStrategyVersionId": "ver2"},
+                    ],
+                })
+            load.assert_not_called()
 
     def test_matrix_routing_changes_by_regime(self):
         strategies = [

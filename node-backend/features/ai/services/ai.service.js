@@ -1,3 +1,4 @@
+const { aiFeature } = require("../../subscriptions/aiPolicy");
 const crypto = require("node:crypto");
 const { createOpenAIClient } = require("./ai.client");
 const { createPromptRegistry } = require("./ai.prompts");
@@ -15,6 +16,7 @@ const {
   stableStringify,
 } = require("./ai.governance");
 const { createNoopAiInvocationStore } = require("./ai.invocationStore");
+const { buildModelConfig } = require("./ai.models");
 const {
   buildContextObservability,
   buildPricingConfig,
@@ -50,7 +52,10 @@ function createAiService({
   auditService = createAiAuditService(),
   metricsService = createAiMetricsService(),
   invocationStore = createNoopAiInvocationStore(),
+  budgetCoordinator = invocationStore.budgetCoordinator || null,
   governanceConfig = buildAiGovernanceConfig(),
+  entitlements = null,
+  usage: subscriptionUsage = null,
   observabilityPricingConfig = buildPricingConfig(),
   featureRegistry = {},
   now = () => Date.now(),
@@ -149,6 +154,8 @@ function createAiService({
     schemaName,
     cacheTtlMs = 0,
   }) {
+    const capability = aiFeature(String(featureType || ""));
+    await entitlements?.assert(userId, capability);
     const start = now();
     const featureDefinition = resolveFeature(featureType) || {};
     const effectivePromptTemplate = promptTemplate || featureDefinition.promptTemplate;
@@ -171,6 +178,10 @@ function createAiService({
     let releaseConcurrency = null;
     let invocationBase = null;
     let observabilityInput = null;
+    let reservation = null;
+    let settled = false;
+    let subscriptionReservation;
+    let dispatched = false;
     try {
       plaintextContext = await contextRegistry.build(effectiveContextBuilder, payload || {});
       const sanitizedContext = sanitizeAiInput(plaintextContext || {});
@@ -210,8 +221,9 @@ function createAiService({
         promptHash: promptDescription.hash,
         schemaHash: effectiveSchemaHash,
       });
+      const { idempotencyKey, ...requestContext } = getAiRequestContext();
       invocationBase = {
-        ...getAiRequestContext(),
+        ...requestContext,
         userId,
         featureType,
         promptTemplateId: promptDescription.templateId,
@@ -272,8 +284,30 @@ function createAiService({
       }
 
       const run = (async () => {
-        await assertBudgetAvailable(userId, featureType);
         releaseConcurrency = concurrencyGate.acquire(userId);
+        subscriptionReservation = await subscriptionUsage?.reserve(userId, capability, "aiRequests",
+          idempotencyKey ? { requestKey: sha256(`${requestContext.endpoint}:${idempotencyKey}:${featureType}`), inputHash } : undefined);
+        if (budgetCoordinator) {
+          const model = buildModelConfig(effectiveModelConfig);
+          effectiveModelConfig.maxOutputTokens = model.maxOutputTokens ?? 2048;
+          if (!Number.isInteger(effectiveModelConfig.maxOutputTokens) || effectiveModelConfig.maxOutputTokens < 16 || effectiveModelConfig.maxOutputTokens > 32768) {
+            throw createAiError("AI output token limit must be an integer between 16 and 32768.", 400);
+          }
+          effectiveModelConfig.timeoutMs = Math.min(120_000, Math.max(1000, model.timeoutMs));
+          // Unknown outcomes cannot be blindly retried within one reservation.
+          effectiveModelConfig.maxRetries = 0;
+          const inputTokens = typeof client.countInputTokens === "function"
+            ? await client.countInputTokens({ instructions: promptDescription.content, input: sanitizedContext, modelConfig: effectiveModelConfig })
+            : Buffer.byteLength(promptDescription.content + JSON.stringify(sanitizedContext), "utf8");
+          const reservedInput = inputTokens + Buffer.byteLength(JSON.stringify(effectiveSchema), "utf8") + 256;
+          const tokens = reservedInput + effectiveModelConfig.maxOutputTokens;
+          const costUsd = estimateOpenAiCostUsd(model.model, { input_tokens: reservedInput, output_tokens: effectiveModelConfig.maxOutputTokens, total_tokens: tokens }, governanceConfig);
+          reservation = await budgetCoordinator.reserve({ userId, featureType, tokens, costUsd, limits: governanceConfig,
+            ttlMs: effectiveModelConfig.timeoutMs + 30_000 });
+          invocationBase.budgetReservationId = reservation.id;
+        } else await assertBudgetAvailable(userId, featureType);
+        await entitlements?.assert(userId, capability);
+        dispatched = true;
         const response = await client.requestStructuredOutput({
           operation: featureType,
           instructions: promptDescription.content,
@@ -283,8 +317,6 @@ function createAiService({
           modelConfig: effectiveModelConfig,
         });
 
-        validateSchema(effectiveSchema, response.output);
-
         const latencyMs = now() - start;
         const usage = normalizeUsage(response.usage || {});
         const estimatedCostUsd = estimateOpenAiCostUsd(
@@ -292,6 +324,13 @@ function createAiService({
           response.usage || {},
           governanceConfig
         );
+        if (reservation) {
+          if (usage.totalTokens != null) {
+            await budgetCoordinator.settle(reservation, { tokens: usage.totalTokens, costUsd: estimatedCostUsd });
+            settled = true;
+          }
+        }
+        validateSchema(effectiveSchema, response.output);
         const detailedCost = estimateDetailedCost({
           model: response.model,
           inputTokens: usage.promptTokens,
@@ -413,6 +452,8 @@ function createAiService({
       }
       throw error;
     } finally {
+      if (subscriptionReservation) await subscriptionUsage.finish(subscriptionReservation.id, dispatched);
+      if (reservation && !settled) await budgetCoordinator.unknown(reservation).catch(() => {});
       if (typeof releaseConcurrency === "function") {
         releaseConcurrency();
       }

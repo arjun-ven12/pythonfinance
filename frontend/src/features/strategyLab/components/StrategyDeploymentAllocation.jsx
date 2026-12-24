@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import useDeferredEffect from "../../../hooks/useDeferredEffect";
+import { useMemo, useState } from "react";
 import MatrixCopilotPanel from "./MatrixCopilotPanel";
 
 const METHOD_OPTIONS = [
@@ -128,7 +129,7 @@ export default function StrategyDeploymentAllocation({
   const [guardrails, setGuardrails] = useState(DEFAULT_GUARDRAILS);
   const [reasonNote, setReasonNote] = useState("");
 
-  useEffect(() => {
+  useDeferredEffect(() => {
     if (!dashboard) {
       return;
     }
@@ -144,17 +145,13 @@ export default function StrategyDeploymentAllocation({
     setReasonNote("");
   }, [dashboard]);
 
-  useEffect(() => {
-    if (!strategies.length || allocationMethod === "MANUAL_WEIGHT") {
-      return;
-    }
-    const weights = buildWeights(strategies, allocationMethod);
-    setStrategies((current) =>
-      current.map((strategy) => ({
-        ...strategy,
-        assignedCapitalPct: round(weights[strategy.experimentId] || 0),
-      }))
-    );
+  useDeferredEffect(() => {
+    if (allocationMethod === "MANUAL_WEIGHT") return;
+    setStrategies((current) => {
+      const weights = buildWeights(current, allocationMethod);
+      const next = current.map((strategy) => ({ ...strategy, assignedCapitalPct: round(weights[strategy.experimentId] || 0) }));
+      return next.some((strategy, index) => strategy.assignedCapitalPct !== current[index].assignedCapitalPct) ? next : current;
+    });
   }, [allocationMethod, dashboard?.generatedAt]);
 
   const strategyById = useMemo(

@@ -255,6 +255,7 @@ async function queueAlertDelivery(userId, alert, tx = null) {
   const ownerId = requireUserId(userId);
   if (!alert?.id) return null;
   const db = tx || prisma;
+  await require("../features/mobile/mobilePush").queuePush(ownerId, alert, db);
   const channel = await db.notificationChannel.findFirst({
     where: {
       userId: ownerId,
@@ -301,6 +302,7 @@ async function sendTelegram(channel, alert) {
     `https://api.telegram.org/bot${encodeURIComponent(token)}/sendMessage`,
     {
       method: "POST",
+      signal: AbortSignal.timeout(15_000),
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         chat_id: chatId,
@@ -315,15 +317,23 @@ async function sendTelegram(channel, alert) {
   }
 }
 
-async function processDueDeliveries(userId = null) {
+async function processDueDeliveries(userId = null, { authorize = async () => {} } = {}) {
   const ownerId = userId ? requireUserId(userId) : null;
   const now = new Date();
+  await prisma.run((db) => db.alertDelivery.updateMany({
+    where: { ...(ownerId ? { userId: ownerId } : {}), status: "SENDING", attempts: { gte: 3 }, lastAttemptAt: { lt: new Date(now.getTime() - 300_000) } },
+    data: { status: "FAILED", failureReason: "Delivery interrupted after the last attempt; remote outcome is unknown." },
+  }));
   const deliveries = await prisma.run((db) =>
     db.alertDelivery.findMany({
       where: {
         ...(ownerId ? { userId: ownerId } : {}),
-        status: { in: ["PENDING", "RETRYING"] },
-        OR: [{ nextAttemptAt: null }, { nextAttemptAt: { lte: now } }],
+        attempts: { lt: 3 },
+        channel: { enabled: true, verified: true },
+        OR: [
+          { status: { in: ["PENDING", "RETRYING"] }, OR: [{ nextAttemptAt: null }, { nextAttemptAt: { lte: now } }] },
+          { status: "SENDING", lastAttemptAt: { lt: new Date(now.getTime() - 300_000) } },
+        ],
       },
       include: {
         alert: true,
@@ -337,12 +347,21 @@ async function processDueDeliveries(userId = null) {
   const results = [];
   for (const delivery of deliveries) {
     try {
-      await prisma.run((db) =>
-        db.alertDelivery.update({
-          where: { id: delivery.id },
-          data: { status: "SENDING", lastAttemptAt: now },
-        })
-      );
+      if (!delivery.channel?.enabled || !delivery.channel?.verified) continue;
+      try { await authorize(delivery.userId); }
+      catch (error) {
+        if (!error.statusCode) throw error;
+        await prisma.run((db) => db.alertDelivery.updateMany({
+          where: { id: delivery.id, status: delivery.status, attempts: delivery.attempts },
+          data: { status: "FAILED", failureReason: error.code },
+        }));
+        continue;
+      }
+      const claim = await prisma.run((db) => db.alertDelivery.updateMany({
+        where: { id: delivery.id, status: delivery.status, attempts: delivery.attempts, lastAttemptAt: delivery.lastAttemptAt },
+        data: { status: "SENDING", lastAttemptAt: now, attempts: { increment: 1 } },
+      }));
+      if (claim.count !== 1) continue;
       await sendTelegram(delivery.channel, delivery.alert);
       await prisma.run((db) =>
         db.$transaction([
@@ -350,7 +369,6 @@ async function processDueDeliveries(userId = null) {
             where: { id: delivery.id },
             data: {
               status: "SENT",
-              attempts: { increment: 1 },
               sentAt: new Date(),
               failureReason: null,
             },
@@ -385,7 +403,6 @@ async function processDueDeliveries(userId = null) {
             where: { id: delivery.id },
             data: {
               status: nextStatus,
-              attempts: { increment: 1 },
               nextAttemptAt,
               failureReason: error.message,
             },

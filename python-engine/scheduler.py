@@ -58,18 +58,8 @@ def get_active_market_codes(market="US"):
 
 
 def is_market_session_open(market_code, now=None):
-    session = MARKET_SESSIONS[market_code]
-    timezone = session["timezone"]
-    current = (now or datetime.now(timezone)).astimezone(timezone)
-
-    if current.weekday() >= 5:
-        return False
-
-    local_time = current.time().replace(tzinfo=None)
-    return any(
-        session_open <= local_time <= session_close
-        for session_open, session_close in session["windows"]
-    )
+    from session_calendar import is_market_open
+    return is_market_open(market_code, now)
 
 
 def is_market_hours(now=None, market="US"):

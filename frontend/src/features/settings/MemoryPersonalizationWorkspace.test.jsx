@@ -99,8 +99,10 @@ describe("MemoryPersonalizationWorkspace", () => {
     expect(detail).toBeInTheDocument();
     fireEvent.click(within(detail).getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(apiFetch).toHaveBeenCalledWith(expect.stringContaining("/api/memory/events/opp-1"), { method: "DELETE" }));
-    expect(screen.queryByRole("button", { name: "SNDK opportunity identified memory node" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Close node detail" })).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: "SNDK opportunity identified memory node" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Close node detail" })).not.toBeInTheDocument();
+    });
   });
 
   it("requires a second explicit click before a danger action fires", async () => {

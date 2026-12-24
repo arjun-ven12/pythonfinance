@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   __resetApiRequestManagerForTests,
   apiRequest,
+  clearSessionRequestCache,
   getApiRequestDiagnostics,
   REQUEST_PRIORITY,
   subscribeApiRequest,
@@ -160,3 +161,11 @@ describe("apiRequest", () => {
     expect(getApiRequestDiagnostics().cancelledRequests).toBe(1);
   });
 });
+
+ it("does not reuse a previous session response", async () => {
+  const fetchMock = vi.fn().mockResolvedValueOnce(jsonResponse({ owner: "a" })).mockResolvedValueOnce(jsonResponse({ owner: "b" }));
+  vi.stubGlobal("fetch", fetchMock);
+  expect(await apiRequest("/api/session-data")).toEqual({ owner: "a" });
+  clearSessionRequestCache();
+  expect(await apiRequest("/api/session-data")).toEqual({ owner: "b" });
+ });

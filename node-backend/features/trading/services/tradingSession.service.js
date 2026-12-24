@@ -50,6 +50,7 @@ function normalizeTrade(fill = {}) {
 }
 
 function createTradingSessionService({
+  allowBroker = async () => true,
   brokerConfigService,
   brokerPaperExecutionService,
   brokerService,
@@ -172,7 +173,7 @@ function createTradingSessionService({
 
   async function getTradingSession(userId, options = {}) {
     const ownerId = requireUserId(userId);
-    const resolved = brokerConfigService
+    const resolved = brokerConfigService && await allowBroker(ownerId)
       ? await brokerConfigService.readResolvedBrokerConfig(ownerId)
       : { provider: "INTERNAL_PAPER", executionMode: "INTERNAL_PAPER", config: {} };
 

@@ -147,10 +147,22 @@ export default function useAlerts() {
       const result = await response.json().catch(() => null);
       if (!response.ok) throw new Error(result?.error || "Unable to create alert rule");
       fetchAlertRules();
+      window.dispatchEvent(new Event("quant:usage-change"));
     } catch (err) {
       setAlertsData((current) => ({ ...current, error: err.message }));
     }
   }, [alertRuleForm, fetchAlertRules]);
+
+  const handleDeleteAlertRule = useCallback(async (id) => {
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/alert-rules/${encodeURIComponent(id)}`, { method: "DELETE" });
+      if (!response.ok) throw new Error("Unable to delete alert rule.");
+      await fetchAlertRules();
+      window.dispatchEvent(new Event("quant:usage-change"));
+    } catch (error) {
+      setAlertsData((current) => ({ ...current, error: error.message }));
+    }
+  }, [fetchAlertRules]);
 
   const visibleAlerts = useMemo(() => alertsData.alerts || [], [alertsData.alerts]);
   const alertSummary = alertsData.summary || {};
@@ -196,6 +208,7 @@ export default function useAlerts() {
     fetchNotificationChannels,
     handleAlertAction,
     handleCreateAlertRule,
+    handleDeleteAlertRule,
     handleSaveTelegramChannel,
     handleSendTelegramTest,
     handleVerifyTelegramChannel,

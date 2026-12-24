@@ -1,3 +1,4 @@
+import EntitlementProvider from "../features/subscriptions/EntitlementProvider";
 import CockpitRuntime from "../features/tradingCockpit/CockpitRuntime";
 import AccountStatusPage from "../features/auth/AccountStatusPage";
 import LoginRegisterScreen from "../features/auth/LoginRegisterScreen";
@@ -16,7 +17,6 @@ function getInitialTheme() {
 
 export default function CockpitRuntimePage({ tab = "Dashboard" }) {
   const [theme, setTheme] = useState(getInitialTheme);
-  const [bootCompleteForUserId, setBootCompleteForUserId] = useState("");
   const {
     error,
     form,
@@ -36,18 +36,9 @@ export default function CockpitRuntimePage({ tab = "Dashboard" }) {
     window.localStorage.setItem(THEME_STORAGE_KEY, theme);
   }, [theme]);
 
-  useEffect(() => {
-    if (!user || !isVerifiedUser(user) || bootCompleteForUserId === user.id) return undefined;
 
-    const timer = window.setTimeout(() => {
-      setBootCompleteForUserId(user.id);
-    }, 3600);
-
-    return () => window.clearTimeout(timer);
-  }, [bootCompleteForUserId, user]);
-
-  if (!isChecked || (user && isVerifiedUser(user) && bootCompleteForUserId !== user.id)) {
-    return <LoadingTerminalScreen status={!isChecked ? "Checking session" : "Preparing trading desk"} />;
+  if (!isChecked) {
+    return <LoadingTerminalScreen status="Checking session" />;
   }
 
   if (!user) {
@@ -88,9 +79,11 @@ export default function CockpitRuntimePage({ tab = "Dashboard" }) {
   }
 
   return (
-    <CockpitRuntime
-      authOverride={{ isChecked: true, refreshUser, user }}
-      initialTab={tab || getFirstAccessibleRoute(user)}
-    />
+    <EntitlementProvider key={user.id}>
+      <CockpitRuntime
+        authOverride={{ isChecked: true, refreshUser, user }}
+        initialTab={tab || getFirstAccessibleRoute(user)}
+      />
+    </EntitlementProvider>
   );
 }

@@ -158,6 +158,7 @@ function createBrokerCapabilityMatrix(input = {}) {
     liveExecutionEnabled: normalizeBoolean(input.liveExecutionEnabled, false),
     readOnly,
     supports: {
+      protectiveOrders: input.supports?.protectiveOrders || { supported: false, mode: "UNSUPPORTED" },
       accountSummary: input.supports?.accountSummary || { supported: false, mode: "UNSUPPORTED" },
       positions: input.supports?.positions || { supported: false, mode: "UNSUPPORTED" },
       openOrders: input.supports?.openOrders || { supported: false, mode: "UNSUPPORTED" },

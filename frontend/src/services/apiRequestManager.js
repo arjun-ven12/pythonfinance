@@ -16,6 +16,7 @@ const inFlight = new Map();
 const subscribers = new Map();
 const queues = [[], [], []];
 const cancellationGroups = new Map();
+let sessionGeneration = 0;
 let activeCount = 0;
 let activeLowPriorityCount = 0;
 
@@ -106,6 +107,7 @@ async function executeJsonRequest(url, options, controller) {
   let attempt = 0;
 
   while (true) {
+    if (controller.signal.aborted) throw new DOMException("Request aborted", "AbortError");
     diagnostics.networkRequests += 1;
     const response = await apiFetch(url, {
       method,
@@ -123,6 +125,7 @@ async function executeJsonRequest(url, options, controller) {
 }
 
 function startNetworkRequest(url, options, requestKey, { background = false } = {}) {
+  const generation = sessionGeneration;
   const controller = new AbortController();
   if (options.signal) {
     if (options.signal.aborted) {
@@ -145,6 +148,7 @@ function startNetworkRequest(url, options, requestKey, { background = false } = 
   const promise = enqueue(options.priority, () =>
     executeJsonRequest(url, options, controller)
   ).then((data) => {
+    if (generation !== sessionGeneration) throw new DOMException("Session changed", "AbortError");
     if (options.cacheable) {
       cache.set(requestKey, { data, updatedAt: Date.now() });
       emit(requestKey, data);
@@ -211,6 +215,20 @@ export function apiRequest(url, {
     return inFlight.get(requestKey).promise;
   }
   return startNetworkRequest(url, options, requestKey);
+}
+
+export function clearSessionRequestCache() {
+  sessionGeneration += 1;
+  inFlight.forEach(({ controller }) => controller.abort());
+  cancellationGroups.forEach((controller) => controller.abort());
+  cache.clear();
+  inFlight.clear();
+  cancellationGroups.clear();
+}
+
+if (typeof window !== "undefined") {
+  window.addEventListener("trading-dashboard:session-changed", clearSessionRequestCache);
+  window.addEventListener("trading-dashboard:logout", clearSessionRequestCache);
 }
 
 export function invalidateApiCache(match) {

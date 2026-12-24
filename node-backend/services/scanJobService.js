@@ -78,6 +78,7 @@ function serializeJob(job) {
 
 function createScanJobService({
   prisma,
+  authorize = async () => {},
   spawnImpl = childProcess.spawn,
   repository = scanJobRepository,
   now = () => new Date(),
@@ -128,10 +129,10 @@ function createScanJobService({
   }
 
   function terminateProcess(context) {
-    if (!context.child || context.child.killed) return;
+    if (!context.child || context.child.exitCode != null || context.child.signalCode != null) return;
     context.child.kill("SIGTERM");
     context.forceKillHandle = setTimeout(() => {
-      if (!context.child.killed) {
+      if (context.child.exitCode == null && context.child.signalCode == null) {
         context.child.kill("SIGKILL");
       }
     }, 2000);
@@ -214,6 +215,7 @@ function createScanJobService({
     processes.set(job.id, context);
 
     try {
+      await authorize(queuedJob);
       const child = spawnImpl(options.command, options.args, {
         cwd: options.cwd,
         env: options.env || process.env,

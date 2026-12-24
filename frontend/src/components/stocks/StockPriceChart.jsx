@@ -34,7 +34,6 @@ const DEFAULT_INDICATORS = {
   macd: true,
 };
 
-export function __resetStockPriceChartTestCache() {}
 
 function normalizeInitialTimeframe(value) {
   const normalized = String(value || "1d").trim().toLowerCase();
@@ -369,11 +368,16 @@ export default function StockPriceChart({
   market,
   symbol,
 }) {
+  const [previousRange, setPreviousRange] = useState(defaultRange);
   const [timeframe, setTimeframe] = useState(() => normalizeInitialTimeframe(defaultRange));
+  if (previousRange !== defaultRange) {
+    setPreviousRange(defaultRange);
+    setTimeframe(normalizeInitialTimeframe(defaultRange));
+  }
   const [expanded, setExpanded] = useState(false);
   const [indicators, setIndicators] = useState(DEFAULT_INDICATORS);
   const [renderError, setRenderError] = useState("");
-  const [stableHistoryPayload, setStableHistoryPayload] = useState(null);
+  const [stableHistory, setStableHistory] = useState({ key: "", payload: null });
   const shellRef = useRef(null);
   const mainChartRef = useRef(null);
   const rsiChartRef = useRef(null);
@@ -388,18 +392,12 @@ export default function StockPriceChart({
     [historyPayload?.points]
   );
 
-  useEffect(() => {
-    setStableHistoryPayload(null);
-  }, [symbol, timeframe, isDemoMode]);
-
-  useEffect(() => {
-    if (normalizedHistoryPoints.length) {
-      setStableHistoryPayload(historyPayload);
-    }
-  }, [historyPayload, normalizedHistoryPoints]);
-
-  const effectiveHistoryPayload =
-    normalizedHistoryPoints.length > 0 ? historyPayload : stableHistoryPayload;
+  const historyKey = `${symbol}:${isDemoMode}`;
+  if (normalizedHistoryPoints.length && (stableHistory.payload !== historyPayload || stableHistory.key !== historyKey)) {
+    setStableHistory({ key: historyKey, payload: historyPayload });
+  }
+  const effectiveHistoryPayload = normalizedHistoryPoints.length > 0 ? historyPayload
+    : stableHistory.key === historyKey ? stableHistory.payload : null;
   const payload = effectiveHistoryPayload || quotePayload;
   const currency =
     payload?.currency || (String(market || "").toUpperCase() === "SG" ? "SGD" : "USD");
@@ -410,7 +408,6 @@ export default function StockPriceChart({
   const points = useMemo(() => normalizeChartPoints(payload?.points || []), [payload?.points]);
   const derivedIndicators = useMemo(() => buildIndicators(points), [points]);
   const changeValue = Number(quote.change || 0);
-  const chartTone = changeValue >= 0 ? "#43d39e" : "#ef6a7b";
   const freshnessLabel = getFreshnessLabel(payload);
   const chartHeight = expanded ? 520 : 320;
   const transientDataError =
@@ -419,10 +416,12 @@ export default function StockPriceChart({
     points.length > 0 ? historyError || quoteError || payload?.providerWarning || "" : "";
 
   useEffect(() => {
+    let cancelled = false;
+    const reportRenderError = (message) => queueMicrotask(() => { if (!cancelled) setRenderError(message); });
     const node = mainChartRef.current;
     const rsiNode = rsiChartRef.current;
     if (!node || !width || !points.length) return undefined;
-    setRenderError("");
+    reportRenderError("");
 
     node.innerHTML = "";
     if (rsiNode) rsiNode.innerHTML = "";
@@ -580,10 +579,11 @@ export default function StockPriceChart({
         rsiChart.timeScale().fitContent();
       }
     } catch (error) {
-      setRenderError(error?.message || "Unable to render chart.");
+      reportRenderError(error?.message || "Unable to render chart.");
     }
 
     return () => {
+      cancelled = true;
       chart?.remove();
       rsiChart?.remove();
     };

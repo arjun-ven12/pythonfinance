@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import useDeferredEffect from "../../../hooks/useDeferredEffect";
+import { useEffect, useCallback, useEffectEvent, useMemo, useRef, useState } from "react";
 import {
   cancelWorkspaceBrokerOrder,
   getBrokerPreflight,
@@ -174,13 +175,14 @@ export default function useTradingWorkspace(symbol, liveQuote, options = {}) {
     lastPreflightRefreshAtRef.current = lastPreflightRefreshAt;
   }, [lastPreflightRefreshAt]);
 
-  useEffect(() => {
+  const resetTicket = useEffectEvent(() => {
     setHasManualLimitEdit(false);
     setHasManualOrderTypeEdit(false);
     setTicket(getInitialTicket(symbol, defaultOrderType, defaultLimitPrice));
-  }, [symbol]);
+  });
+  useDeferredEffect(() => resetTicket(), [symbol]);
 
-  useEffect(() => {
+  useDeferredEffect(() => {
     if (ticketLocked || ticket.brokerOrderId) {
       return;
     }
@@ -217,7 +219,7 @@ export default function useTradingWorkspace(symbol, liveQuote, options = {}) {
     ticketLocked,
   ]);
 
-  useEffect(() => {
+  useDeferredEffect(() => {
     if (
       ticketLocked ||
       ticket.brokerOrderId ||
@@ -374,7 +376,7 @@ export default function useTradingWorkspace(symbol, liveQuote, options = {}) {
     } finally {
       setPreviewing(false);
     }
-  }, [ticket]);
+  }, [ticket, ticketLocked]);
 
   const submitOrder = useCallback(async () => {
     if (ticketLocked || submitInFlightRef.current) {
@@ -492,7 +494,7 @@ export default function useTradingWorkspace(symbol, liveQuote, options = {}) {
       setSubmitting(false);
       submitInFlightRef.current = false;
     }
-  }, [liveQuote?.quote?.last, refresh, ticket, ticketLocked]);
+  }, [liveQuote, refresh, ticket, ticketLocked, preflight]);
 
   const cancelOrder = useCallback(async (brokerOrderId) => {
     setError("");
@@ -504,7 +506,7 @@ export default function useTradingWorkspace(symbol, liveQuote, options = {}) {
     }
   }, [refresh]);
 
-  const positions = useMemo(() => {
+  const positions = (() => {
     const livePrice = Number(liveQuote?.quote?.last);
     return (account?.positions || []).map((position) => {
       const currentPrice =
@@ -527,7 +529,7 @@ export default function useTradingWorkspace(symbol, liveQuote, options = {}) {
         dailyGain,
       };
     });
-  }, [account?.positions, liveQuote?.quote?.last, liveQuote?.quote?.previousClose, symbol]);
+  })();
 
   return {
     account,

@@ -7,14 +7,16 @@ from walk_forward_engine import run_walk_forward
 
 def test_walk_forward_summary_tracks_return_decay():
     summary = calculate_summary([
-        {"phase": "TRAIN", "returnPct": 20, "sharpe": 1.2, "maxDrawdown": -8},
-        {"phase": "VALIDATE", "returnPct": 10, "sharpe": 0.9, "maxDrawdown": -9},
-        {"phase": "TEST", "returnPct": 5, "sharpe": 0.4, "maxDrawdown": -12},
+        {"phase": "TRAIN", "startDate": "2021-01-01", "endDate": "2022-01-01", "returnPct": 20, "sharpe": 1.2, "maxDrawdown": -8},
+        {"phase": "VALIDATE", "startDate": "2022-01-02", "endDate": "2023-01-02", "returnPct": 10, "sharpe": 0.9, "maxDrawdown": -9},
+        {"phase": "TEST", "startDate": "2023-01-03", "endDate": "2024-01-03", "returnPct": 5, "sharpe": 0.4, "maxDrawdown": -12,
+         "tradeCount": 5, "metrics": {"initial_cash": 100, "equity_curve": [{"equity": 100}, {"equity": 105}]}},
     ])
 
     assert summary["isReturn"] == 15
     assert summary["oosReturn"] == 5
-    assert summary["returnDecay"] == 10
+    assert abs(summary["returnDecay"] - 10) < 0.02
+    assert summary["comparisonBasis"] == "ANNUALIZED_WINDOW_RETURNS"
     assert summary["stabilityScore"] > 0
     assert summary["outOfRegimeStability"]["pass"] is False
 

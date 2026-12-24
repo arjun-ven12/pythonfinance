@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import useDeferredEffect from "./useDeferredEffect";
+import { useEffect, useCallback, useMemo, useRef, useState } from "react";
 import { API_BASE_URL, apiFetch as fetch } from "../services/apiClient";
 import {
   getTradingSession,
@@ -9,6 +10,8 @@ import { resolveBrokerState } from "../features/broker/utils/resolveBrokerState"
 
 export default function usePortfolioData({
   enabled = true,
+  constructionEnabled = true,
+  brokerEnabled = true,
   onPortfolioConstructionError,
   onRiskDashboardError,
 } = {}) {
@@ -57,7 +60,7 @@ export default function usePortfolioData({
   }, [enabled, setRiskError]);
 
   const fetchPortfolioConstruction = useCallback(async () => {
-    if (!enabled) {
+    if (!enabled || !constructionEnabled) {
       return null;
     }
     setIsLoadingPortfolioConstruction(true);
@@ -71,13 +74,13 @@ export default function usePortfolioData({
     } finally {
       setIsLoadingPortfolioConstruction(false);
     }
-  }, [enabled, setConstructionError]);
+  }, [enabled, constructionEnabled, setConstructionError]);
 
   const fetchPaperPortfolio = useCallback(async (options = {}) => {
     if (!enabled) {
       return null;
     }
-    const syncBroker = Boolean(options.syncBroker ?? options.forceRefreshBroker);
+    const syncBroker = brokerEnabled && Boolean(options.syncBroker ?? options.forceRefreshBroker);
     const forceRefreshReads = Boolean(
       options.forceRefreshReads ?? options.forceRefreshBroker
     );
@@ -141,7 +144,7 @@ export default function usePortfolioData({
       paperPortfolioRefreshPromiseRef.current = null;
     });
     return paperPortfolioRefreshPromiseRef.current;
-  }, [enabled]);
+  }, [brokerEnabled, enabled]);
 
   useEffect(() => {
     const refreshTradingSession = () => {
@@ -175,7 +178,7 @@ export default function usePortfolioData({
 
   const { isSyncing: isAutoSyncingBrokerLedger, requestLedgerSync, syncState: brokerLedgerSyncState } =
     useAutoBrokerLedgerSync({
-      enabled,
+      enabled: enabled && brokerEnabled,
       provider: activeTradingSession?.provider || activeBrokerAccount?.provider || "INTERNAL_PAPER",
       reconciliation: portfolioReconciliation,
       triggerKey: portfolioReconciliation?.lastChecked || portfolioReconciliation?.status || "",
@@ -210,7 +213,7 @@ export default function usePortfolioData({
     }
   }, [enabled, fetchPortfolioConstruction, fetchRiskDashboard]);
 
-  useEffect(() => {
+  useDeferredEffect(() => {
     if (enabled) {
       return undefined;
     }

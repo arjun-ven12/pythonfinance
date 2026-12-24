@@ -150,8 +150,8 @@ function legacyMetadata(metadata) {
   return rest;
 }
 
-async function verifyHashChain(transaction, userId) {
-  const events = await listEvents(transaction, userId);
+async function verifyHashChain(transaction, userId, preloadedEvents = null) {
+  const events = preloadedEvents || await listEvents(transaction, userId);
   let previousHash = null;
 
   for (const event of events) {

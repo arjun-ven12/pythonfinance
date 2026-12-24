@@ -1,0 +1,72 @@
+.subscription-workspace { display: grid; gap: 1rem; }
+.subscription-card {
+  background: var(--surface-1, #121b2a);
+  border: 1px solid var(--border-subtle, #334259);
+  border-radius: 16px;
+  color: var(--text-primary, #e6edf7);
+  padding: clamp(1rem, 3vw, 1.5rem);
+}
+.subscription-card h2, .subscription-card h3 { margin: 0 0 .45rem; }
+.subscription-card p { color: inherit; opacity: .8; margin: .45rem 0 .7rem; }
+.subscription-card button, .subscription-card select {
+  border: 1px solid currentColor;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  padding: .5rem .75rem;
+}
+.subscription-card button:disabled { opacity: .45; }
+.subscription-card button:focus-visible, .subscription-card select:focus-visible { outline: 2px solid #53bde9; outline-offset: 3px; }
+.subscription-card option { color: #102132; background: #edf4fa; }
+.subscription-card footer, .subscription-chips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .6rem;
+}
+.subscription-plans, .personalised { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: 1rem; }
+.subscription-plan ul, .dashboard-recommendations ul { padding-inline-start: 1.2rem; }
+.subscription-plan li { padding-block: .3rem; }
+.plan-tag, .subscription-chips span {
+  display: inline-block;
+  margin-inline-start: .25rem;
+  padding: .18rem .45rem;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  font-size: .73rem;
+  vertical-align: middle;
+}
+.subscription-usage-grid { display: flex; flex-wrap: wrap; gap: .55rem; margin-block: .75rem; }
+.subscription-usage { border: 1px solid var(--border-subtle, #526780); border-radius: 8px; padding: .42rem .6rem; font-size: .87rem; }
+.subscription-usage strong { margin-inline-start: .25rem; }
+.feature-lock { display: flex; gap: .75rem; align-items: flex-start; }
+.feature-lock svg { flex: 0 0 auto; margin-block-start: .15rem; }
+.dashboard-recommendations, .onboarding-card { margin-block-end: 1rem; }
+.onboarding-card header { display: flex; justify-content: space-between; align-items: flex-start; gap: .75rem; }
+.onboarding-card progress { width: 100%; margin-block: .5rem 1rem; accent-color: #53bde9; }
+.onboarding-card fieldset { border: 0; padding: 0; margin: 0 0 1rem; }
+.onboarding-card legend { font-size: 1.12rem; font-weight: 650; margin-bottom: .6rem; }
+.onboarding-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: .55rem; }
+.onboarding-options label {
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  border: 1px solid var(--border-subtle, #526780);
+  border-radius: 12px;
+  padding: .8rem;
+}
+.onboarding-options label.selected { border-color: #53bde9; }
+.onboarding-options label svg { margin-inline-start: auto; }
+.onboarding-card footer { justify-content: space-between; }
+.onboarding-card footer button { display: inline-flex; gap: .35rem; align-items: center; }
+.subscription-admin > * + * { margin-top: .75rem; }
+.subscription-admin input {
+  max-width: 13rem;
+  padding: .5rem;
+  border: 1px solid var(--border-subtle, #526780);
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+}

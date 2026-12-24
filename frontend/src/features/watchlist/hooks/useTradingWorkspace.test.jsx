@@ -220,7 +220,7 @@ describe("useTradingWorkspace", () => {
       expect(result.current.ticket.orderType).toBe("MARKET");
     });
 
-    expect(window.setInterval).toHaveBeenCalledTimes(1);
+    expect(window.setInterval.mock.calls.filter(([, delay]) => delay === 5000)).toHaveLength(1);
     const initialSessionCallCount = brokerApiMocks.getTradingSession.mock.calls.length;
 
     act(() => {

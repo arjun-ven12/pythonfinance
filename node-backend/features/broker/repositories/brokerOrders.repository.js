@@ -141,7 +141,7 @@ function createBrokerOrdersRepository({ prisma, memoryIngestionService = null })
 
   async function createSubmittedOrder(transaction, payload) {
     const order = await transaction.brokerOrder.create({
-      data: payload,
+      data: { ...payload, activeApprovalKey: payload.approvalId ? `${payload.userId}:${payload.approvalId}` : null },
     });
     if (memoryIngestionService) { const { brokerOrderEvent } = require("../../memory/services/memoryEvents"); recordAfterCommit(brokerOrderEvent, order); }
     return order;
@@ -160,6 +160,9 @@ function createBrokerOrdersRepository({ prisma, memoryIngestionService = null })
   }
 
   async function updateOrder(transaction, userId, id, data) {
+    if (["CANCELLED", "REJECTED", "EXPIRED"].includes(String(data.status))) {
+      data = { ...data, activeApprovalKey: null };
+    }
     const ownerId = requireUserId(userId);
     const previous = await transaction.brokerOrder.findFirst({
       where: { id, userId: ownerId },

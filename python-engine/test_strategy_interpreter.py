@@ -252,7 +252,7 @@ def test_strategy_rule_edit_changes_signal_output():
     permissive_signal = generate_signal_from_strategy_json(row, permissive_strategy)
 
     assert restrictive_signal["signal"] != permissive_signal["signal"]
-    assert restrictive_signal["signal"] == "SELL"
+    assert restrictive_signal["signal"] == "HOLD"
     assert permissive_signal["signal"] == "BUY"
 
 

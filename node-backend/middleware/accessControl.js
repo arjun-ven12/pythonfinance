@@ -45,14 +45,12 @@ const LEVEL_1_DEFAULT_PAGES = [
   PAGE_KEYS.APPROVALS,
   PAGE_KEYS.PORTFOLIO,
   PAGE_KEYS.SETTINGS,
-];
-
-const LEVEL_2_DEFAULT_PAGES = [
-  ...LEVEL_1_DEFAULT_PAGES,
   PAGE_KEYS.PLAYBOOK,
   PAGE_KEYS.VALIDATION,
   PAGE_KEYS.BROKER,
 ];
+
+const LEVEL_2_DEFAULT_PAGES = LEVEL_1_DEFAULT_PAGES;
 
 const LEVEL_3_DEFAULT_PAGES = Object.values(PAGE_KEYS);
 
@@ -106,6 +104,7 @@ function requireVerifiedUser(req, res, next) {
   }
 
   res.status(403).json({
+    code: "INSUFFICIENT_PERMISSIONS",
     error: toVerificationError(req.user?.verificationStatus),
     verificationStatus: req.user?.verificationStatus || null,
   });
@@ -142,6 +141,7 @@ function requireRole(requiredRole) {
     }
 
     res.status(403).json({
+      code: "INSUFFICIENT_PERMISSIONS",
       error: "You do not have permission to perform this action.",
       requiredRole,
     });
@@ -163,6 +163,7 @@ function requirePageAccess(pageKeyOrPageKeys) {
     }
 
     res.status(403).json({
+      code: "INSUFFICIENT_PERMISSIONS",
       error: "You do not have access to this page.",
       pageKeys,
     });

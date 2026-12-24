@@ -20,7 +20,9 @@ function errorMiddleware(error, req, res, _next) {
   );
 
   res.status(statusCode).json({
-    error: statusCode >= 500 ? "Internal server error." : error.message,
+    error: statusCode >= 500 && error.code !== "FEATURE_UNAVAILABLE" ? "Internal server error." : error.message,
+    ...(error.code && error.statusCode ? { code: error.code } : {}),
+    ...(error.details && error.statusCode ? { details: error.details } : {}),
     requestId: req.requestId || null,
   });
 }

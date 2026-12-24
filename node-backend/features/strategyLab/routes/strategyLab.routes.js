@@ -4,6 +4,7 @@ const createStrategyLabController = require("../controllers/strategyLab.controll
 function createStrategyLabRouter(deps) {
   const router = express.Router();
   const controller = createStrategyLabController(deps);
+  const job = (feature, handler, options) => deps.usage?.job(feature, handler, options) || handler;
 
   router.get("/strategy-experiments", controller.listExperiments);
   router.get("/active-strategy", controller.getActiveStrategy);
@@ -11,7 +12,7 @@ function createStrategyLabRouter(deps) {
   router.get("/strategy-active-set", controller.getStrategyActiveSet);
   router.post("/strategy-active-set/assign", controller.assignStrategyActiveSet);
   router.post("/strategy-active-set/remove", controller.removeStrategyActiveSet);
-  router.post("/strategy-experiments/preview", controller.previewStrategy);
+  router.post("/strategy-experiments/preview", job("strategy.studio", controller.previewStrategy, { amount: () => 0 }));
   router.post("/strategy-experiments/generate-draft", controller.generateStrategyDraft);
   router.post("/strategy-experiments/explain", controller.explainStrategy);
   router.post("/strategy-experiments/review", controller.reviewStrategy);
@@ -24,18 +25,18 @@ function createStrategyLabRouter(deps) {
   router.post("/strategy-experiments", controller.createExperiment);
   router.patch("/strategy-experiments/:id", controller.updateExperiment);
   router.delete("/strategy-experiments/:id", controller.deleteExperiment);
-  router.post("/strategy-experiments/:id/run", controller.runExperiment);
+  router.post("/strategy-experiments/:id/run", job("backtest.standard", controller.runExperiment));
   router.post(
     "/strategy-experiments/:id/parameter-sweep",
-    controller.runExperimentSweep
+    job("strategy.optimisation", controller.runExperimentSweep)
   );
   router.post(
     "/strategy-experiments/:id/robustness",
-    controller.runRobustness
+    job("backtest.advanced", controller.runRobustness)
   );
   router.post(
     "/strategy-experiments/:id/walk-forward",
-    controller.runWalkForward
+    job("backtest.walk_forward", controller.runWalkForward)
   );
   router.post(
     "/strategy-experiments/:id/regime-analysis",
@@ -45,6 +46,7 @@ function createStrategyLabRouter(deps) {
     "/strategy-experiments/:id/stress-test",
     controller.runStressTest
   );
+  router.post("/strategy-experiments/:id/monte-carlo", controller.runStressTest);
   router.get(
     "/strategy-experiments/:id/memory",
     controller.getStrategyMemory
@@ -63,11 +65,11 @@ function createStrategyLabRouter(deps) {
   );
   router.post(
     "/strategy-portfolio-simulation",
-    controller.simulateStrategyPortfolio
+    job("portfolio.multi_strategy", controller.simulateStrategyPortfolio)
   );
   router.post(
     "/strategy-matrix-replay",
-    controller.runMatrixReplay
+    job("portfolio.multi_strategy", controller.runMatrixReplay)
   );
   router.post("/strategy-matrix/copilot", controller.matrixCopilot);
   router.post("/strategy-lab/matrix-copilot/recommend", controller.matrixRecommendation);
@@ -85,8 +87,11 @@ function createStrategyLabRouter(deps) {
   router.get("/strategy-leaderboard", controller.getStrategyLeaderboard);
   router.post("/strategy-compare/copilot", controller.compareStrategiesCopilot);
   router.post("/strategy-compare", controller.compareStrategies);
-  router.post("/backtest/parameter-sweep", controller.runBacktestParameterSweep);
-  router.post("/backtest", controller.runBacktest);
+  router.post("/backtest/parameter-sweep", job("strategy.optimisation", controller.runBacktestParameterSweep));
+  router.post("/backtest", job("backtest.standard", controller.runBacktest, {
+    amount: (req) => req.body?.compareMode ? 2 : 1,
+    authorize: (req) => req.body?.compareMode && deps.entitlements?.assert(req.user.id, "backtest.advanced"),
+  }));
 
   return router;
 }

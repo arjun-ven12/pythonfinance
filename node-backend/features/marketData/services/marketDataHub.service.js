@@ -1,4 +1,5 @@
 const crypto = require("crypto");
+const { getAllowedOrigins } = require("../../../config/security");
 const jwt = require("jsonwebtoken");
 const { WebSocket, WebSocketServer } = require("ws");
 const prisma = require("../../../services/prisma");
@@ -35,6 +36,12 @@ function toSafeUser(user) {
 }
 
 async function authenticateSocket(request) {
+  const { bearer, verifyMobileToken } = require('../../mobile/mobileSession');
+  if (bearer(request)) {
+    const session = await verifyMobileToken(bearer(request));
+    if (session.user.verificationStatus !== VERIFICATION_STATUSES.VERIFIED) throw Error('Verified access required.');
+    return { ...toSafeUser(session.user), authExpiresAt: session.expiresAt };
+  }
   const cookies = parseCookies(request.headers?.cookie);
   const token = cookies.trading_access;
   if (!token) {
@@ -57,7 +64,7 @@ async function authenticateSocket(request) {
     throw new Error("Verified access is required.");
   }
 
-  return toSafeUser(user);
+  return { ...toSafeUser(user), authExpiresAt: Number(payload.exp) * 1000 };
 }
 
 function safeSend(socket, payload) {
@@ -65,7 +72,8 @@ function safeSend(socket, payload) {
     return;
   }
 
-  socket.send(JSON.stringify(payload));
+  socket.quantSequence = (socket.quantSequence || 0) + 1;
+  socket.send(JSON.stringify({ ...payload, sequence: socket.quantSequence, sentAt: new Date().toISOString() }));
 }
 
 function quoteSignature(payload = {}) {
@@ -91,6 +99,7 @@ function historySignature(payload = {}) {
 }
 
 function createMarketDataHubService({
+  authorize = async () => {},
   historyPollMs = 20_000,
   marketDataService,
   metrics,
@@ -102,6 +111,7 @@ function createMarketDataHubService({
   let quoteTimer = null;
   let historyTimer = null;
   let wss = null;
+  let authorizationTimer = null;
 
   function setSubscriberGauges() {
     const websocketSubscribers = [...clients.keys()].filter(
@@ -331,12 +341,29 @@ function createMarketDataHubService({
   }
 
   function attach(httpServer) {
-    wss = new WebSocketServer({ path: "/ws/market-data", server: httpServer });
+    wss = new WebSocketServer({ path: "/ws/market-data", server: httpServer, maxPayload: 8192 });
+    authorizationTimer = setInterval(() => {
+      for (const [socket, client] of clients) {
+        if (Date.now() >= client.user.authExpiresAt) socket.close(4401, "Session expired");
+        else authenticateSocket(client.request).then(async (user) => {
+          await authorize(user.id);
+          client.user = user;
+        }).catch((error) => {
+          safeSend(socket, { channel: "error", code: error.code || "AUTHENTICATION_REQUIRED", error: error.message });
+          socket.close(error.statusCode === 401 || !error.statusCode ? 4401 : 4403, "Access revoked");
+        });
+      }
+    }, 30_000);
+    authorizationTimer.unref?.();
 
     wss.on("connection", async (socket, request) => {
       try {
+        const origin = request.headers?.origin;
+        if (origin && !getAllowedOrigins().includes(origin) && !require("../../mobile/mobileSession").bearer(request)) throw new Error("Origin not allowed.");
         const user = await authenticateSocket(request);
+        await authorize(user.id);
         clients.set(socket, {
+          request,
           historyKeys: new Set(),
           quoteKeys: new Set(),
           user,
@@ -348,7 +375,7 @@ function createMarketDataHubService({
           userId: user.id,
         });
 
-        socket.on("message", (message) => {
+        socket.on("message", async (message) => {
           try {
             const payload = JSON.parse(String(message || "{}"));
             const client = clients.get(socket);
@@ -357,10 +384,19 @@ function createMarketDataHubService({
             }
 
             const symbol = String(payload.symbol || "").trim().toUpperCase();
-            if (!symbol) {
+            if (!/^[A-Z0-9.^=_-]{1,32}$/.test(symbol)) {
               return;
             }
 
+            if (typeof payload.action !== "string") return;
+            if (payload.action.startsWith("subscribe") && client.quoteKeys.size + client.historyKeys.size >= 50) throw new Error("Subscription limit reached.");
+            if (Date.now() >= client.user.authExpiresAt) { socket.close(4401, "Session expired"); return; }
+
+            if (payload.action.startsWith("subscribe")) {
+              await authorize(client.user.id);
+              if (!clients.has(socket) || socket.readyState !== WebSocket.OPEN) return;
+              if (client.quoteKeys.size + client.historyKeys.size >= 50) throw new Error("Subscription limit reached.");
+            }
             if (payload.action === "subscribeQuote") {
               subscribeQuote(socket, client.user, symbol);
               return;
@@ -388,6 +424,7 @@ function createMarketDataHubService({
           } catch (error) {
             safeSend(socket, {
               channel: "error",
+              code: error.code || "INVALID_REQUEST",
               error: error.message || "Invalid market-data message.",
             });
           }
@@ -398,14 +435,16 @@ function createMarketDataHubService({
       } catch (error) {
         safeSend(socket, {
           channel: "error",
+          code: error.code || "AUTHENTICATION_REQUIRED",
           error: error.message || "Unable to authorize market-data connection.",
         });
-        socket.close(4401, "Unauthorized");
+        socket.close(error.statusCode && error.statusCode !== 401 ? 4403 : 4401, "Unauthorized");
       }
     });
   }
 
   async function stop() {
+    clearInterval(authorizationTimer);
     if (quoteTimer) {
       clearInterval(quoteTimer);
       quoteTimer = null;

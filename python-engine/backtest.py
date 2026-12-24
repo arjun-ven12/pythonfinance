@@ -8,7 +8,7 @@
 from math import sqrt
 
 from indicators import add_indicators
-from market_data import get_historical_data
+from market_data import get_historical_data, strategy_interval, annualization_periods
 from risk import calculate_position_size, calculate_stop_loss_take_profit
 from strategy import generate_signal_from_row
 from strategy_interpreter import generate_signal_from_strategy_json
@@ -439,6 +439,7 @@ def run_backtest(
     df = get_historical_data(
         symbol,
         period=period,
+        interval=strategy_interval(strategy_config),
         start=start_date,
         end=end_date,
     )
@@ -806,8 +807,8 @@ def run_backtest(
     largest_loser = min((trade["pnl"] for trade in losing_trades), default=None)
 
     returns = calculate_return_series(equity_curve)
-    sharpe_ratio = calculate_sharpe_ratio(returns)
-    sortino_ratio = calculate_sortino_ratio(returns)
+    sharpe_ratio = calculate_sharpe_ratio(returns, annualization_periods(strategy_config, symbol=symbol))
+    sortino_ratio = calculate_sortino_ratio(returns, annualization_periods(strategy_config, symbol=symbol))
     profit_factor = calculate_profit_factor(winning_trades, losing_trades)
     expectancy = calculate_expectancy(completed_trades)
     average_holding_period = calculate_average_holding_period(completed_trades)
@@ -817,7 +818,7 @@ def run_backtest(
         start_date=df.iloc[50]["date"] if len(df) > 50 else df.iloc[0]["date"],
         end_date=df.iloc[-1]["date"],
     )
-    volatility = calculate_annualized_volatility(returns)
+    volatility = calculate_annualized_volatility(returns, annualization_periods(strategy_config, symbol=symbol))
 
     valid_close_rows = get_valid_close_rows(df)
     start_price = float(valid_close_rows.iloc[0]["close"])
@@ -1000,7 +1001,7 @@ def run_multi_asset_backtest(
     all_dates = set()
 
     for symbol in symbols:
-        df = get_historical_data(symbol, period=period, start=start_date, end=end_date)
+        df = get_historical_data(symbol, period=period, interval=strategy_interval(strategy_config), start=start_date, end=end_date)
         df = add_indicators(df, horizon_profile.get("indicator_configuration"))
         if len(df) <= 50:
             continue
@@ -1286,8 +1287,8 @@ def run_multi_asset_backtest(
     losing_trades = [trade for trade in completed_trades if get_trade_profit(trade) <= 0]
     total_profit = sum(trade["pnl"] for trade in completed_trades)
     returns = calculate_return_series(equity_curve)
-    sharpe_ratio = calculate_sharpe_ratio(returns)
-    sortino_ratio = calculate_sortino_ratio(returns)
+    sharpe_ratio = calculate_sharpe_ratio(returns, annualization_periods(strategy_config, symbol=symbols[0], dates=[point["date"] for point in equity_curve_points]))
+    sortino_ratio = calculate_sortino_ratio(returns, annualization_periods(strategy_config, symbol=symbols[0], dates=[point["date"] for point in equity_curve_points]))
     profit_factor = calculate_profit_factor(winning_trades, losing_trades)
     expectancy = calculate_expectancy(completed_trades)
     average_holding_period = calculate_average_holding_period(completed_trades)
@@ -1306,12 +1307,12 @@ def run_multi_asset_backtest(
     start_date_metric = ordered_dates[0]
     end_date_metric = ordered_dates[-1]
     cagr = calculate_cagr(initial_cash, final_value, start_date_metric, end_date_metric)
-    volatility = calculate_annualized_volatility(returns)
+    volatility = calculate_annualized_volatility(returns, annualization_periods(strategy_config, symbol=symbols[0], dates=[point["date"] for point in equity_curve_points]))
 
     benchmark_return_pct = None
     benchmark_curve = []
     try:
-        benchmark_df = get_historical_data(benchmark_symbol, period=period, start=start_date, end=end_date)
+        benchmark_df = get_historical_data(benchmark_symbol, period=period, interval=strategy_interval(strategy_config), start=start_date, end=end_date)
         benchmark_valid_rows = get_valid_close_rows(benchmark_df)
         benchmark_start_price = float(benchmark_valid_rows.iloc[0]["close"])
         benchmark_end_price = float(benchmark_valid_rows.iloc[-1]["close"])

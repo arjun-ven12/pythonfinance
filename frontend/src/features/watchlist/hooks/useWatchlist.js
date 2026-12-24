@@ -2,7 +2,7 @@ import { useCallback, useState } from "react";
 import { API_BASE_URL, apiFetch as fetch } from "../../../services/apiClient";
 
 function getWatchlistStorageKey(userId) {
-  return "tradingDashboardWatchlist";
+  return `tradingDashboardWatchlist:${userId || "anonymous"}`;
 }
 
 function loadLocalWatchlist(userId) {

@@ -1,4 +1,4 @@
-function createMemoryCacheProvider() {
+function createMemoryCacheProvider({ maxEntries = 1000, now = () => Date.now() } = {}) {
   const store = new Map();
 
   function get(key) {
@@ -7,7 +7,7 @@ function createMemoryCacheProvider() {
       return null;
     }
 
-    if (entry.expiresAt && Date.now() >= entry.expiresAt) {
+    if (entry.expiresAt && now() >= entry.expiresAt) {
       store.delete(key);
       return null;
     }
@@ -17,14 +17,19 @@ function createMemoryCacheProvider() {
 
   function set(key, value, ttlMs) {
     const expiresAt = Number.isFinite(Number(ttlMs)) && Number(ttlMs) > 0
-      ? Date.now() + Number(ttlMs)
+      ? now() + Number(ttlMs)
       : null;
     const entry = {
       value,
       expiresAt,
-      storedAt: Date.now(),
+      storedAt: now(),
     };
+    for (const [storedKey, stored] of store) {
+      if (stored.expiresAt && now() >= stored.expiresAt) store.delete(storedKey);
+    }
+    store.delete(key);
     store.set(key, entry);
+    while (store.size > Math.max(1, maxEntries)) store.delete(store.keys().next().value);
     return entry;
   }
 

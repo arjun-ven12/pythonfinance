@@ -4,15 +4,15 @@
 !.env.example
 
 # JavaScript build/dependency output
-node_modules/
+node_modules
 dist/
 
 # Python caches and test output
 __pycache__/
 *.py[cod]
 .pytest_cache/
-.venv/
-venv/
+.venv
+venv
 
 # Runtime state. Prisma is the live source of truth; these files are local
 # degraded-mode/debug artifacts only.

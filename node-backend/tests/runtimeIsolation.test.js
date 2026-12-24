@@ -37,6 +37,7 @@ test("Telegram delivery loads only the alert owner's channel", async () => {
         },
       },
       alertDelivery: {
+        updateMany: async () => ({ count: 1 }),
         findMany: async ({ where }) => {
           queriedWhere = where;
           return [

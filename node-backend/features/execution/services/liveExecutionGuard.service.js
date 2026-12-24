@@ -138,6 +138,7 @@ function hasLegacyStrategyMetadata(approval) {
 }
 
 function createLiveExecutionGuardService({
+  authorizeLive = async () => {},
   auditRepository,
   getDefaultExecutionSettings,
   getBrokerCapabilities,
@@ -174,6 +175,7 @@ function createLiveExecutionGuardService({
     const quantity = toNumber(input.quantity, 0);
     const estimatedNotional = toNumber(input.estimatedNotional, 0);
     const mode = normalizeBrokerExecutionMode(input.mode);
+    if (mode.startsWith("LIVE_") && mode !== "LIVE_LOCKED") await authorizeLive(userId);
     const manualOverride = Boolean(input.manualOverride);
     const requireApproval = input.requireApproval !== false;
     const overrideReasons = [];

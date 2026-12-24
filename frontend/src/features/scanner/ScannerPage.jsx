@@ -84,7 +84,6 @@ export default function ScannerPage({
   scanWatchlistOnly,
   scoreThreshold,
   selectedStock,
-  setDetailSymbol,
   setDrawdownThreshold,
   setScanWatchlistOnly,
   setScoreThreshold,

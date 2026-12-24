@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { getMarketDataProvider } from "../services/marketDataService";
 
 export function useLiveQuote(symbol, options = {}) {
+  const isDemoMode = Boolean(options.isDemoMode);
   const [payload, setPayload] = useState(null);
   const [error, setError] = useState("");
 
@@ -18,15 +19,16 @@ export function useLiveQuote(symbol, options = {}) {
         setError("");
         setPayload(nextPayload);
       },
-      options
+      { isDemoMode }
     );
     return unsubscribe;
-  }, [symbol, options.isDemoMode]);
+  }, [symbol, isDemoMode]);
 
   return { payload, error };
 }
 
 export function useHistoricalBars(symbol, timeframe, options = {}) {
+  const isDemoMode = Boolean(options.isDemoMode);
   const [payload, setPayload] = useState(null);
   const [error, setError] = useState("");
 
@@ -44,10 +46,10 @@ export function useHistoricalBars(symbol, timeframe, options = {}) {
         setError("");
         setPayload(nextPayload);
       },
-      options
+      { isDemoMode }
     );
     return unsubscribe;
-  }, [symbol, timeframe, options.isDemoMode]);
+  }, [symbol, timeframe, isDemoMode]);
 
   return { payload, error };
 }

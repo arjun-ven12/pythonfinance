@@ -11,6 +11,7 @@ function candidate(overrides = {}) {
     symbol: "AAPL",
     side: "BUY",
     quantity: 2,
+    confidence: 95,
     entryPrice: 100,
     stopLoss: 95,
     takeProfit: 110,
@@ -131,7 +132,7 @@ test("non-full-automation settings produce no autonomous side effects", async ()
   assert.equal(calls.queries.length, 0);
 });
 
-test("full automation persists only auto-ready or blocked routes for audit", () => {
+test("full automation retains manual-review routes for audit", () => {
   assert.equal(
     shouldCreateApproval(
       { execution_route: { route: "READY_FOR_AUTO_EXECUTION" } },
@@ -151,6 +152,15 @@ test("full automation persists only auto-ready or blocked routes for audit", () 
       { execution_route: { route: "REQUEST_APPROVAL" } },
       "FULL_AUTOMATION"
     ),
-    false
+    true
   );
 });
+
+for (const recommendation of ["WAIT", "REDUCE_SIZE"]) {
+  test(`automation leaves ${recommendation} for review instead of executing original quantity`, async () => {
+    const { service, calls } = createHarness({ analysis: { allow_trade: true, recommendation, suggested_quantity: 1 } });
+    const result = await service.processEligibleApprovals({ userId: "user-1" });
+    assert.equal(result.blocked, 1);
+    assert.equal(calls.executions.length, 0);
+  });
+}

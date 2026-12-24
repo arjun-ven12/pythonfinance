@@ -1,0 +1,217 @@
+
+.workspace-modal-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20px;
+}
+
+.workspace-modal-titleblock {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.workspace-modal-title-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  justify-content: space-between;
+}
+
+.workspace-modal-title-row h2 {
+  margin: 0;
+}
+
+.workspace-modal-title-row > div {
+  min-width: 0;
+}
+
+.workspace-modal-title-row > div > span {
+  display: block;
+  margin-top: 4px;
+  color: var(--terminal-muted, var(--text-soft));
+}
+
+.workspace-modal-header-actions {
+  display: grid;
+  gap: 12px;
+  justify-items: end;
+}
+
+.workspace-modal-header-actions strong {
+  color: var(--terminal-text, #edf4fb);
+  font-size: 34px;
+  line-height: 1;
+}
+
+.workspace-modal-header-buttons {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.workspace-modal-chart .stock-price-chart {
+  border-radius: 22px;
+  padding: 18px;
+  background:
+    radial-gradient(circle at 82% 8%, rgba(69, 126, 223, 0.14), transparent 30%),
+    linear-gradient(180deg, rgba(14, 22, 34, 0.98), rgba(8, 13, 22, 0.98));
+}
+
+.workspace-modal-chart .stock-price-chart-frame {
+  min-height: 420px;
+}
+
+.workspace-modal-tabs {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.workspace-modal-tabs button {
+  min-height: 40px;
+  padding: 0 16px;
+  border: 1px solid rgba(113, 146, 185, 0.16);
+  border-radius: 999px;
+  background: rgba(10, 16, 25, 0.7);
+  color: var(--terminal-muted, var(--text-soft));
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.workspace-modal-tabs button.active {
+  border-color: rgba(88, 166, 255, 0.38);
+  background: rgba(73, 137, 215, 0.16);
+  color: var(--terminal-text, #edf4fb);
+}
+
+.workspace-modal-tabpanel {
+  display: grid;
+  gap: 16px;
+}
+
+.workspace-modal-tabstack {
+  display: grid;
+  gap: 16px;
+}
+
+@keyframes watchlistFlashUp {
+  0% { background: rgba(67, 211, 158, 0.18); }
+  100% { background: transparent; }
+}
+
+@keyframes watchlistFlashDown {
+  0% { background: rgba(239, 106, 123, 0.16); }
+  100% { background: transparent; }
+}
+
+@media (max-width: 1279px) {
+  .watchlist-command-bar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .watchlist-filter-tabs {
+    flex-wrap: wrap;
+  }
+
+  .watchlist-list-header {
+    display: none;
+  }
+
+  .watchlist-table-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+    min-height: auto;
+    padding: 22px;
+  }
+
+  .watchlist-action-cell {
+    justify-content: flex-start;
+  }
+
+  .workspace-two-column,
+  .workspace-metrics-grid,
+  .workspace-position-grid,
+  .workspace-preview-card,
+  .workspace-timeline-steps {
+    grid-template-columns: 1fr;
+  }
+
+  .workspace-modal {
+    width: min(100vw - 24px, 1180px);
+    max-height: calc(100vh - 24px);
+    padding: 18px;
+  }
+
+  .workspace-modal-header {
+    grid-template-columns: 1fr;
+    display: grid;
+  }
+
+  .workspace-modal-header-actions,
+  .workspace-modal-header-buttons {
+    justify-items: start;
+    justify-content: flex-start;
+  }
+
+  .workspace-modal-chart .stock-price-chart-meta {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 767px) {
+  .watchlist-filter-tabs button {
+    min-height: 46px;
+    padding: 0 14px;
+    font-size: 15px;
+  }
+
+  .watchlist-table-row {
+    padding: 18px;
+  }
+
+  .watchlist-symbol-cell strong {
+    font-size: 20px;
+  }
+
+  .workspace-modal-overlay {
+    padding: 10px;
+  }
+
+  .workspace-modal {
+    width: 100%;
+    max-height: calc(100vh - 20px);
+    padding: 14px;
+    border-radius: 22px;
+  }
+
+  .workspace-modal-title-row {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .workspace-modal-header-actions strong {
+    font-size: 28px;
+  }
+
+  .workspace-modal-chart .stock-price-chart-frame {
+    min-height: 320px;
+  }
+
+  .watchlist-progress-label strong {
+    font-size: 17px;
+  }
+
+  .watchlist-reason-preview span,
+  .watchlist-reason-preview b,
+  .watchlist-reason-empty {
+    min-height: 36px;
+    font-size: 13px;
+  }
+}

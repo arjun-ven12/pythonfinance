@@ -32,7 +32,7 @@ function createCorsMiddleware() {
   return cors({
     credentials: true,
     methods: ["GET", "HEAD", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
-    allowedHeaders: ["Content-Type", "X-Request-Id", "X-CSRF-Token"],
+    allowedHeaders: ["Content-Type", "X-Request-Id", "X-CSRF-Token", "Authorization", "Idempotency-Key"],
     exposedHeaders: [
       "X-Request-Id",
       "X-Data-Source",
@@ -84,9 +84,9 @@ function buildCspDirectives() {
     // Vite injects an inline React-refresh bootstrap in development.
     scriptSrc: isProduction ? ["'self'"] : ["'self'", "'unsafe-inline'"],
     // React style attributes and chart libraries currently require inline styles.
-    styleSrc: ["'self'", "'unsafe-inline'"],
+    styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
     imgSrc: ["'self'", "data:", "blob:", "https:"],
-    fontSrc: ["'self'", "data:"],
+    fontSrc: ["'self'", "data:", "https://fonts.gstatic.com"],
     connectSrc: [
       "'self'",
       backendOrigin,

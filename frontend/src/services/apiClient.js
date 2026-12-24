@@ -117,6 +117,7 @@ async function withCsrfHeader(url, options) {
 }
 
 export function clearApiSessionState() {
+  window.dispatchEvent(new CustomEvent("trading-dashboard:session-changed"));
   protectedRequestsBlocked = false;
   refreshPromise = null;
   csrfTokenCache = null;
@@ -154,6 +155,7 @@ export async function apiFetch(input, init = {}) {
   let response = await window.fetch(input, options);
 
   if (apiRequest && isAuthEntryEndpoint(url) && response.ok) {
+    window.dispatchEvent(new CustomEvent("trading-dashboard:session-changed"));
     protectedRequestsBlocked = false;
   }
 

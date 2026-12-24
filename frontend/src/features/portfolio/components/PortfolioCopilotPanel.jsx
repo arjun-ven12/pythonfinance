@@ -3,7 +3,7 @@ import { API_BASE_URL, apiFetch } from "../../../services/apiClient";
 import HistoricalContextUsed from "../../../components/common/HistoricalContextUsed";
 import { formatNumber, formatNumericValue } from "../../../utils/numberFormat";
 
-export const PORTFOLIO_COPILOT_QUESTIONS = [
+const PORTFOLIO_COPILOT_QUESTIONS = [
   "Explain my portfolio.",
   "What is my biggest risk?",
   "Why is my portfolio down today?",

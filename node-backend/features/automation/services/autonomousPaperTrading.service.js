@@ -1,4 +1,12 @@
 function createAutonomousPaperTradingService({
+  leaseService = null,
+  shouldRun = async () => true,
+  beforeOrder = async () => {},
+  allocateOrder = async (_userId, candidate) => candidate,
+  onExecuted = async () => {},
+  onFailure = async () => {},
+  getSignalCutoff = async () => null,
+  readResolvedBrokerConfig = null,
   getDefaultExecutionSettings,
   getRequestOrderPayload,
   persistPaperExecutionResult,
@@ -47,7 +55,10 @@ function createAutonomousPaperTradingService({
     });
   }
 
-  async function processEligibleApprovals({ userId }) {
+  async function processEligibleApprovals({ userId }, leaseHeld = false, assertLease = () => {}) {
+    if (leaseService && !leaseHeld) return leaseService.withLease(`paper-execution:${userId}`, (check) => processEligibleApprovals({ userId }, true, check));
+    if (readResolvedBrokerConfig && (await readResolvedBrokerConfig(userId)).provider !== "INTERNAL_PAPER") return { skipped: 1, reason: "BROKER_AUTOMATION_NOT_ENABLED" };
+    if (!(await shouldRun(userId))) return { skipped: 1, reason: "OPERATOR_DISABLED" };
     const settings = await readUserSetting(
       userId,
       "execution_settings",
@@ -71,10 +82,12 @@ function createAutonomousPaperTradingService({
       return { attempted: 0, executed: 0, blocked: 0, failed: 0, skipped: 0, policyLimitReached: true };
     }
 
+    const cutoff = await getSignalCutoff(userId);
     const candidates = await prisma.run((db) =>
       db.approvalRequest.findMany({
         where: {
           userId,
+          ...(cutoff ? { createdAt: { gte: cutoff } } : {}),
           approvalMode: "FULL_AUTOMATION",
           status: { in: ["PENDING", "APPROVED"] },
           raw: { path: ["auto_execute_eligible"], equals: true },
@@ -85,7 +98,8 @@ function createAutonomousPaperTradingService({
     );
     const summary = { attempted: 0, executed: 0, blocked: 0, failed: 0, skipped: 0 };
 
-    for (const candidate of candidates) {
+    for (const original of candidates) {
+      let candidate = original;
       const route = candidate.raw?.order?.execution_route?.route;
       if (!candidate.raw?.auto_execute_eligible || route !== "READY_FOR_AUTO_EXECUTION") {
         summary.skipped += 1;
@@ -94,6 +108,8 @@ function createAutonomousPaperTradingService({
 
       summary.attempted += 1;
       try {
+        candidate = await allocateOrder(userId, candidate);
+        if (!candidate) { summary.blocked += 1; continue; }
         const analysis = await runPreTradeAnalysis(userId, {
           symbol: candidate.symbol,
           side: candidate.side,
@@ -102,10 +118,11 @@ function createAutonomousPaperTradingService({
           stopLoss: candidate.stopLoss,
           takeProfit: candidate.takeProfit,
           simulationMode: true,
+          executionCheck: true,
         });
 
-        if (!analysis.allow_trade || analysis.recommendation === "REJECT") {
-          if (candidate.status === "PENDING") {
+        if (!analysis.allow_trade || analysis.recommendation !== "EXECUTE") {
+          if (candidate.status === "PENDING" && analysis.recommendation === "REJECT") {
             await transitionApprovalRequest({
               id: candidate.id,
               userId,
@@ -134,12 +151,24 @@ function createAutonomousPaperTradingService({
           });
         }
 
-        const result = await runPaperOrder(getRequestOrderPayload(approved), userId);
+        assertLease();
+        if (assertLease.verify) await assertLease.verify();
+        const confidence = Number(candidate.confidence ?? candidate.raw?.order?.confidence ?? 0);
+        const threshold = Number(settings.auto_execute_confidence_threshold ?? 85);
+        const maxNotional = Number(settings.max_trade_size_for_auto_execution ?? 5000);
+        if (confidence < threshold || Number(candidate.quantity) * Number(candidate.entryPrice) > maxNotional) {
+          await recordAttempt(userId, candidate, { status: "POLICY_BLOCKED", reason: "Confidence or trade-size limit changed." });
+          summary.blocked += 1;
+          continue;
+        }
+        await beforeOrder(userId, approved);
+        const result = await runPaperOrder({ ...getRequestOrderPayload(approved), max_notional: maxNotional, validated_price: analysis.validated_price }, userId);
         if (!result?.filled) {
           await recordAttempt(userId, approved, { status: "NOT_FILLED" });
           summary.failed += 1;
           continue;
         }
+        assertLease();
         await persistPaperExecutionResult(
           userId,
           approved.id,
@@ -157,7 +186,9 @@ function createAutonomousPaperTradingService({
           approved.decisionNote || "Executed automatically in the internal paper ledger."
         );
         summary.executed += 1;
+        await onExecuted(userId, approved, result).catch(() => {});
       } catch (error) {
+        await onFailure(userId, error).catch(() => {});
         await recordAttempt(userId, candidate, {
           status: "FAILED",
           error: String(error.message || error).slice(0, 1000),

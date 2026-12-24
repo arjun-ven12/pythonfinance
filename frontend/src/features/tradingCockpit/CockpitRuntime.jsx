@@ -1,3 +1,8 @@
+import { FeatureAccess } from "../subscriptions/FeatureAccess";
+import { DashboardRecommendations } from "../subscriptions/Onboarding";
+import { useEntitlements } from "../subscriptions/entitlementContext";
+import SubscriptionPanel from "../subscriptions/SubscriptionPanel";
+import SubscriptionAdmin from "../subscriptions/SubscriptionAdmin";
 import {
   Suspense,
   lazy,
@@ -17,7 +22,7 @@ import {
 import LoginRegisterScreen from "../auth/LoginRegisterScreen";
 import LoadingTerminalScreen from "../auth/LoadingTerminalScreen";
 import AccessDeniedPage from "../auth/AccessDeniedPage";
-import AdminDashboardPage from "../admin/AdminDashboardPage";
+
 import {
   canAccessTab,
   getFirstAccessibleRoute,
@@ -26,32 +31,32 @@ import {
   TAB_TO_ROUTE,
 } from "../auth/accessControl";
 import OpportunityHeatmap from "../dashboard/components/OpportunityHeatmap";
-import StockDetailDrawer from "../../components/scanner/StockDetailDrawer";
-import BrokerPage from "../broker/BrokerPage";
+
+
 import useBroker from "../broker/hooks/useBroker";
-import AlertsFeaturePage from "../alerts/AlertsPage";
+
 import useAlerts from "../alerts/hooks/useAlerts";
-import DashboardFeaturePage from "../dashboard/DashboardPage";
+
 import useDashboard from "../dashboard/hooks/useDashboard";
-import ApprovalsFeaturePage from "../approvals/ApprovalsPage";
+
 import useApprovals from "../approvals/hooks/useApprovals";
 import usePreTradeAnalysis from "../approvals/hooks/usePreTradeAnalysis";
 import useProposedOrders from "../approvals/hooks/useProposedOrders";
-import PlaybookPage from "../playbook/PlaybookPage";
-import PortfolioFeaturePage from "../portfolio/PortfolioPage";
-import ResearchFeaturePage from "../research/ResearchPage";
+
+
+
 import usePortfolio from "../portfolio/hooks/usePortfolio";
-import ScannerFeaturePage from "../scanner/ScannerPage";
+
 import useScanJobs from "../scanner/hooks/useScanJobs";
 import useScanner from "../scanner/hooks/useScanner";
-import SettingsFeaturePage from "../settings/SettingsPage";
+
 import useSettings from "../settings/hooks/useSettings";
 import useActiveStrategy from "../strategyLab/hooks/useActiveStrategy";
-import TradesFeaturePage from "../trades/TradesPage";
+
 import useTrades from "../trades/hooks/useTrades";
-import ValidationPage from "../validation/ValidationPage";
+
 import useValidation from "../validation/hooks/useValidation";
-import WatchlistFeaturePage from "../watchlist/WatchlistPage";
+
 import useWatchlist from "../watchlist/hooks/useWatchlist";
 import useAuth from "../../hooks/useAuth";
 import usePortfolioData from "../../hooks/usePortfolioData";
@@ -62,14 +67,29 @@ import {
   apiFetch as fetch,
 } from "../../services/apiClient";
 
+const AdminDashboardPage = lazy(() => import("../admin/AdminDashboardPage"));
+const StockDetailDrawer = lazy(() => import("../../components/scanner/StockDetailDrawer"));
+const BrokerPage = lazy(() => import("../broker/BrokerPage"));
+const AlertsFeaturePage = lazy(() => import("../alerts/AlertsPage"));
+const DashboardFeaturePage = lazy(() => import("../dashboard/DashboardPage"));
+const ApprovalsFeaturePage = lazy(() => import("../approvals/ApprovalsPage"));
+const PlaybookPage = lazy(() => import("../playbook/PlaybookPage"));
+const PortfolioFeaturePage = lazy(() => import("../portfolio/PortfolioPage"));
+const ResearchFeaturePage = lazy(() => import("../research/ResearchPage"));
+const ScannerFeaturePage = lazy(() => import("../scanner/ScannerPage"));
+const SettingsFeaturePage = lazy(() => import("../settings/SettingsPage"));
+const TradesFeaturePage = lazy(() => import("../trades/TradesPage"));
+const ValidationPage = lazy(() => import("../validation/ValidationPage"));
+const WatchlistFeaturePage = lazy(() => import("../watchlist/WatchlistPage"));
+
 const LandingPage = lazy(() => import("../../landing/LandingPage"));
 const StrategyLabFeaturePage = lazy(() => import("../strategyLab/StrategyLabPage"));
 
 const ACTIVE_STRATEGY_STORAGE_KEY = "tradingDashboardActiveStrategyExperimentId";
 const THEME_STORAGE_KEY = "tradingDashboardTheme";
 
-function getUserStorageKey(key) {
-  return key;
+function userStorageKey(key, userId) {
+  return `${key}:${userId || "anonymous"}`;
 }
 
 const FILTERS = ["ALL", "BUY", "HOLD", "SELL"];
@@ -129,7 +149,7 @@ const TABS = [
   "Settings",
   "Admin Dashboard",
 ];
-const ADMIN_TABS = new Set(["Playbook", "Validation", "IBKR", "Admin Dashboard"]);
+const ADMIN_TABS = new Set(["Admin Dashboard"]);
 const ROUTE_TO_TAB = {
   "/": "Dashboard",
   "/dashboard": "Dashboard",
@@ -146,6 +166,7 @@ const ROUTE_TO_TAB = {
   "/ibkr": "IBKR",
   "/broker": "IBKR",
   "/settings": "Settings",
+  "/subscription": "Subscription",
   "/admin": "Admin Dashboard",
 };
 
@@ -265,12 +286,12 @@ const TAB_HEADER_TITLES = {
   Settings: "Settings",
 };
 
-function loadSettings() {
+function loadSettings(userId) {
   try {
     return {
       ...DEFAULT_SETTINGS,
       ...JSON.parse(
-        localStorage.getItem(getUserStorageKey("tradingDashboardSettings")) ||
+        localStorage.getItem(userStorageKey("tradingDashboardSettings", userId)) ||
           "{}"
       ),
     };
@@ -294,7 +315,6 @@ function formatSafetyPercent(value) {
 }
 
 function App({ authOverride, initialTab }) {
-  const savedSettings = loadSettings();
   const [showAuthScreen, setShowAuthScreen] = useState(() =>
     typeof window === "undefined"
       ? false
@@ -319,6 +339,10 @@ function App({ authOverride, initialTab }) {
   const currentAuthChecked = authOverride?.isChecked ?? authChecked;
   const refreshUser = authOverride?.refreshUser ?? refreshCurrentUser;
   const currentUser = authOverride?.user ?? authUser;
+  const platform = useEntitlements();
+  const capabilities = platform?.capabilities;
+  const savedSettings = loadSettings(currentUser?.id);
+  const getUserStorageKey = useCallback((key) => userStorageKey(key, currentUser?.id), [currentUser?.id]);
   const [adminToast, setAdminToast] = useState("");
   const [activeTab, setActiveTab] = useState(() => initialTab || getInitialTab());
 
@@ -390,6 +414,8 @@ function App({ authOverride, initialTab }) {
 
   const portfolioData = usePortfolioData({
     enabled: Boolean(currentUser),
+    brokerEnabled: !platform || Boolean(capabilities?.features["integrations.broker"].allowed),
+    constructionEnabled: !platform || Boolean(capabilities?.features["portfolio.construction"].allowed),
   });
   const {
     activeBrokerAccount,
@@ -579,6 +605,7 @@ function App({ authOverride, initialTab }) {
     fetchNotificationChannels,
     handleAlertAction,
     handleCreateAlertRule,
+    handleDeleteAlertRule,
     handleSaveTelegramChannel,
     handleSendTelegramTest,
     handleVerifyTelegramChannel,
@@ -598,7 +625,8 @@ function App({ authOverride, initialTab }) {
     watchlistSource,
   } = useWatchlist({ userId: currentUser?.id });
 
-  const brokerReadinessEnabled = Boolean(currentUser && adminMode);
+  const brokerReadinessEnabled = Boolean(currentUser &&
+    (platform ? capabilities?.features["integrations.broker"].allowed : adminMode));
   const {
     brokerAccount,
     brokerCapabilities,
@@ -799,8 +827,8 @@ function App({ authOverride, initialTab }) {
         if (activeTab === "Trades") fetchTrades();
         if (activeTab === "Settings") fetchStockUniverses();
         if (adminMode) fetchSystemDataHealth();
-        if (adminMode && activeTab === "Playbook") fetchPlaybook();
-        if (adminMode && activeTab === "Validation") fetchValidationData();
+        if (activeTab === "Playbook") fetchPlaybook();
+        if (activeTab === "Validation" && (!platform || capabilities?.features["research.regime"].allowed)) fetchValidationData();
         if (brokerReadinessEnabled) fetchIbkrStatus();
       });
     }, 0);
@@ -823,6 +851,8 @@ function App({ authOverride, initialTab }) {
     adminMode,
     activeTab,
     brokerReadinessEnabled,
+    capabilities,
+    platform,
     fetchIbkrStatus,
     fetchPlaybook,
     fetchPortfolioConstruction,
@@ -874,16 +904,16 @@ function App({ authOverride, initialTab }) {
       await fetchStockUniverses();
     }
 
-    if (adminMode) {
-      await fetchSystemDataHealth();
-      if (activeTab === "Playbook") await fetchPlaybook();
-      if (activeTab === "Validation") await fetchValidationData();
-      if (brokerReadinessEnabled) await fetchIbkrStatus();
-    }
+    if (adminMode) await fetchSystemDataHealth();
+    if (activeTab === "Playbook") await fetchPlaybook();
+    if (activeTab === "Validation" && (!platform || capabilities?.features["research.regime"].allowed)) await fetchValidationData();
+    if (brokerReadinessEnabled) await fetchIbkrStatus();
   }, [
     activeTab,
     adminMode,
     brokerReadinessEnabled,
+    capabilities,
+    platform,
     fetchAlerts,
     fetchApprovalRequests,
     fetchDataHealth,
@@ -920,10 +950,10 @@ function App({ authOverride, initialTab }) {
       await runSequentially(portfolioTasks);
     }
 
-    if (adminMode && activeTab === "Playbook") {
+    if (activeTab === "Playbook") {
       await fetchPlaybook();
     }
-  }, [activeTab, adminMode, fetchPaperPortfolio, fetchPlaybook, fetchPortfolioConstruction, fetchRiskDashboard]);
+  }, [activeTab, fetchPaperPortfolio, fetchPlaybook, fetchPortfolioConstruction, fetchRiskDashboard]);
 
   const handleScanCompleted = useCallback(
     (nextData, { mergeResult = false } = {}) => {
@@ -1461,6 +1491,16 @@ function App({ authOverride, initialTab }) {
     );
   };
   const visibleTabSections = getVisibleTabSections(currentUser, adminMode);
+  if (platform) {
+    const listed = new Set(visibleTabSections.flatMap(({ tabs }) => tabs.map(({ key }) => key)));
+    const tools = [
+      { key: "Playbook", label: "Playbook" },
+      { key: "Validation", label: "Validation" },
+      { key: "IBKR", label: "Broker Center" },
+    ].filter(({ key }) => !listed.has(key) && canAccessTab(currentUser, key));
+    if (tools.length) visibleTabSections.push({ label: "Tools", tabs: tools });
+    visibleTabSections.push({ label: "Account", tabs: [{ key: "Subscription", label: "Subscription" }] });
+  }
   const activeTabPageKey = TAB_TO_PAGE_KEY[activeTab];
   const activeTabAccessible = activeTabPageKey
     ? canAccessTab(currentUser, activeTab)
@@ -1490,6 +1530,7 @@ function App({ authOverride, initialTab }) {
         </div>
       )}
 
+      <Suspense fallback={<div role="status" className="workspace-loading">Loading workspace…</div>}>
       {!activeTabAccessible ? (
         <AccessDeniedPage
           onGoSettings={() => handleTabChange("Settings")}
@@ -1586,6 +1627,11 @@ function App({ authOverride, initialTab }) {
         </section>
       )}
 
+      {activeTab === "Dashboard" && <DashboardRecommendations
+        onOpenPlans={() => handleTabChange("Subscription")}
+        onNavigate={(route) => handleTabChange(ROUTE_TO_TAB[route] || "Dashboard")}
+      />}
+      {activeTab === "Subscription" && platform && <SubscriptionPanel />}
       {activeTab === "Dashboard" && (
         <DashboardFeaturePage
           marketRegime={marketRegime}
@@ -1743,6 +1789,7 @@ function App({ authOverride, initialTab }) {
       )}
 
       {activeTab === "Validation" && (
+        <FeatureAccess feature="research.regime" onUpgrade={() => handleTabChange("Subscription")}>
         <ValidationPage
           confidenceData={validationConfidenceData}
           error={validationError}
@@ -1753,9 +1800,11 @@ function App({ authOverride, initialTab }) {
           regimeData={validationRegimeData}
           sectorData={validationSectorData}
         />
+        </FeatureAccess>
       )}
 
       {activeTab === "IBKR" && (
+        <FeatureAccess feature="integrations.broker" onUpgrade={() => handleTabChange("Subscription")}>
         <BrokerPage
           account={brokerAccount.account}
           capabilities={brokerCapabilities.capabilities}
@@ -1775,6 +1824,7 @@ function App({ authOverride, initialTab }) {
           reconciliation={brokerReconciliation.reconciliation}
           status={ibkrStatus}
         />
+        </FeatureAccess>
       )}
 
       {activeTab === "Alerts" && (
@@ -1792,6 +1842,7 @@ function App({ authOverride, initialTab }) {
           formatPercent={formatPercent}
           handleAlertAction={handleAlertAction}
           handleCreateAlertRule={handleCreateAlertRule}
+          handleDeleteAlertRule={handleDeleteAlertRule}
           handleSaveTelegramChannel={handleSaveTelegramChannel}
           handleSendTelegramTest={handleSendTelegramTest}
           handleVerifyTelegramChannel={handleVerifyTelegramChannel}
@@ -1963,7 +2014,10 @@ function App({ authOverride, initialTab }) {
       )}
 
       {activeTab === "Admin Dashboard" && (
-        <AdminDashboardPage currentUser={currentUser} />
+        <>
+          <AdminDashboardPage currentUser={currentUser} />
+          {currentUser?.role === "LEVEL_3_OWNER_ADMIN" && <SubscriptionAdmin />}
+        </>
       )}
         </>
       )}
@@ -1975,6 +2029,7 @@ function App({ authOverride, initialTab }) {
         paperPosition={detailPaperPosition}
         stock={detailStock}
       />
+      </Suspense>
     </AppShell>
   );
 }

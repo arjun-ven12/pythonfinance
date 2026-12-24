@@ -25,7 +25,7 @@ function createPlaybookController({
           req.query.id
         ));
       } catch (error) {
-        res.status(500).json({ error: error.message });
+        res.status(500).json({ error: error.message, code: error.code, details: error.details });
       }
     },
 
@@ -37,7 +37,7 @@ function createPlaybookController({
           degradedMode: false,
         });
       } catch (error) {
-        res.status(error.statusCode || 500).json({ error: error.message });
+        res.status(error.statusCode || 500).json({ error: error.message, code: error.code, details: error.details });
       }
     },
 
@@ -45,7 +45,7 @@ function createPlaybookController({
       try {
         res.status(201).json(await createPlaybookRecord(req.user.id, req.body || {}));
       } catch (error) {
-        res.status(error.statusCode || 500).json({ error: error.message });
+        res.status(error.statusCode || 500).json({ error: error.message, code: error.code, details: error.details });
       }
     },
 
@@ -59,7 +59,7 @@ function createPlaybookController({
           )
         );
       } catch (error) {
-        res.status(error.statusCode || 500).json({ error: error.message });
+        res.status(error.statusCode || 500).json({ error: error.message, code: error.code, details: error.details });
       }
     },
 
@@ -75,7 +75,7 @@ function createPlaybookController({
           )
         );
       } catch (error) {
-        res.status(500).json({ error: error.message });
+        res.status(500).json({ error: error.message, code: error.code, details: error.details });
       }
     },
 
@@ -88,7 +88,7 @@ function createPlaybookController({
         );
         res.status(201).json(snapshot);
       } catch (error) {
-        res.status(500).json({ error: error.message });
+        res.status(500).json({ error: error.message, code: error.code, details: error.details });
       }
     },
 
@@ -110,7 +110,7 @@ function createPlaybookController({
             "Restore preview only. Use the version restore action to create a new draft version.",
         });
       } catch (error) {
-        res.status(error.statusCode || 500).json({ error: error.message });
+        res.status(error.statusCode || 500).json({ error: error.message, code: error.code, details: error.details });
       }
     },
 
@@ -120,7 +120,7 @@ function createPlaybookController({
           await createPlaybookVersion(req.user.id, req.params.id, req.body || {})
         );
       } catch (error) {
-        res.status(error.statusCode || 500).json({ error: error.message });
+        res.status(error.statusCode || 500).json({ error: error.message, code: error.code, details: error.details });
       }
     },
 
@@ -135,7 +135,7 @@ function createPlaybookController({
           )
         );
       } catch (error) {
-        res.status(error.statusCode || 500).json({ error: error.message });
+        res.status(error.statusCode || 500).json({ error: error.message, code: error.code, details: error.details });
       }
     },
 
@@ -150,7 +150,7 @@ function createPlaybookController({
           )
         );
       } catch (error) {
-        res.status(error.statusCode || 500).json({ error: error.message });
+        res.status(error.statusCode || 500).json({ error: error.message, code: error.code, details: error.details });
       }
     },
 
@@ -165,7 +165,7 @@ function createPlaybookController({
           )
         );
       } catch (error) {
-        res.status(error.statusCode || 500).json({ error: error.message });
+        res.status(error.statusCode || 500).json({ error: error.message, code: error.code, details: error.details });
       }
     },
 
@@ -185,7 +185,7 @@ function createPlaybookController({
           await rebuildPlaybookEvidence(req.user.id, req.params.id, versionId)
         );
       } catch (error) {
-        res.status(error.statusCode || 500).json({ error: error.message });
+        res.status(error.statusCode || 500).json({ error: error.message, code: error.code, details: error.details });
       }
     },
 
@@ -193,7 +193,7 @@ function createPlaybookController({
       try {
         await sendPlaybookExport(req, res, req.query.id);
       } catch (error) {
-        res.status(500).json({ error: error.message });
+        res.status(500).json({ error: error.message, code: error.code, details: error.details });
       }
     },
 
@@ -201,7 +201,7 @@ function createPlaybookController({
       try {
         await sendPlaybookExport(req, res, req.params.id);
       } catch (error) {
-        res.status(500).json({ error: error.message });
+        res.status(500).json({ error: error.message, code: error.code, details: error.details });
       }
     },
 
@@ -238,7 +238,7 @@ function createPlaybookController({
           )
         );
       } catch (error) {
-        res.status(error.statusCode || 500).json({ error: error.message });
+        res.status(error.statusCode || 500).json({ error: error.message, code: error.code, details: error.details });
       }
     },
 
@@ -253,7 +253,7 @@ function createPlaybookController({
           )
         );
       } catch (error) {
-        res.status(error.statusCode || 500).json({ error: error.message });
+        res.status(error.statusCode || 500).json({ error: error.message, code: error.code, details: error.details });
       }
     },
 
@@ -267,7 +267,7 @@ function createPlaybookController({
           )
         );
       } catch (error) {
-        res.status(error.statusCode || 500).json({ error: error.message });
+        res.status(error.statusCode || 500).json({ error: error.message, code: error.code, details: error.details });
       }
     },
   };

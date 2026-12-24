@@ -1339,12 +1339,16 @@ function createAIService({
   provider = createOpenAIClient(),
   invocationStore = createAiInvocationStore(),
   governanceConfig,
+  entitlements,
+  usage,
   promptDir,
   now,
 } = {}) {
   const aiPlatform = createAiService({
     client: provider,
     invocationStore,
+    entitlements,
+    usage,
     promptRegistry: createPromptRegistry({ promptDir }),
     featureRegistry: buildLegacyFeatures(),
     governanceConfig,

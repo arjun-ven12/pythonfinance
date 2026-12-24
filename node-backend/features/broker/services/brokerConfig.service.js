@@ -179,13 +179,13 @@ function createBrokerConfigService({ prisma }) {
     const normalized = String(value || "").trim().toUpperCase();
     if (provider === "INTERNAL_PAPER") return "INTERNAL_PAPER";
     if (provider === "MOOMOO") {
-      return ["PAPER_BROKER", "LIVE_DRY_RUN", "LIVE_SUPERVISED", "LIVE_LOCKED"].includes(
+      return ["PAPER_BROKER", "LIVE_DRY_RUN", "LIVE_SUPERVISED", "LIVE_AUTONOMOUS", "LIVE_LOCKED"].includes(
         normalized
       )
         ? normalized
         : "PAPER_BROKER";
     }
-    return ["READ_ONLY", "PAPER_BROKER", "LIVE_DRY_RUN", "LIVE_SUPERVISED", "LIVE_LOCKED"].includes(
+    return ["READ_ONLY", "PAPER_BROKER", "LIVE_DRY_RUN", "LIVE_SUPERVISED", "LIVE_AUTONOMOUS", "LIVE_LOCKED"].includes(
       normalized
     )
       ? normalized

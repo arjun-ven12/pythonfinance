@@ -163,25 +163,8 @@ function buildAllocationMatrixEvidence({
 }
 
 function computeOutOfRegimeStability(walkForwardRun) {
-  const segments = walkForwardRun?.segments || [];
-  const trainSegments = segments.filter((segment) => String(segment.phase || "").toUpperCase() === "TRAIN");
-  const testSegments = segments.filter((segment) =>
-    ["VALIDATE", "TEST"].includes(String(segment.phase || "").toUpperCase())
-  );
-
-  const trainReturn = average(trainSegments.map((segment) => segment.returnPct));
-  const testReturn = average(testSegments.map((segment) => segment.returnPct));
-  if (trainReturn === null || testReturn === null || trainReturn === 0) {
-    return null;
-  }
-
-  const decay = ((testReturn - trainReturn) / Math.abs(trainReturn)) * 100;
-  return {
-    trainReturn: round(trainReturn),
-    outOfRegimeReturn: round(testReturn),
-    returnDecayPct: round(decay),
-    pass: decay > -50,
-  };
+  const { compareWindowReturns } = require("./walkForwardComparison");
+  return compareWindowReturns(walkForwardRun?.segments || []).outOfRegimeStability;
 }
 
 module.exports = {

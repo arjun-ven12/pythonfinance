@@ -1,3 +1,4 @@
+import useDeferredEffect from "../../hooks/useDeferredEffect";
 import { useEffect, useMemo, useState } from "react";
 import AppShell from "../../components/Layout/AppShell";
 import { API_BASE_URL, readJson } from "../../services/apiClient";
@@ -1006,7 +1007,7 @@ export default function DemoCockpitPage() {
     };
   }, []);
 
-  useEffect(() => {
+  useDeferredEffect(() => {
     if (currentStepIndex !== 1) {
       setScanStageIndex(0);
       return;

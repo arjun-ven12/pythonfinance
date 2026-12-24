@@ -1,0 +1,203 @@
+
+.scanner-inspector-header {
+  display: grid;
+  gap: 10px;
+  padding: 16px;
+  border: 1px solid color-mix(in srgb, var(--terminal-line) 82%, transparent);
+  border-radius: 14px;
+  background:
+    radial-gradient(circle at top right, rgba(93, 179, 255, 0.12), transparent 32%),
+    linear-gradient(145deg, rgba(16, 25, 39, 0.95), rgba(8, 13, 22, 0.98));
+}
+
+.scanner-inspector-subtitle {
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.scanner-inspector-tabs {
+  gap: 10px;
+  padding: 6px;
+  border: 1px solid color-mix(in srgb, var(--terminal-line) 84%, transparent);
+  border-radius: 14px;
+  background: rgba(8, 15, 25, 0.82);
+}
+
+.scanner-inspector-tabs button {
+  min-height: 38px;
+  padding: 8px 14px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.scanner-inspector-tabs button.active {
+  border-color: rgba(92, 180, 255, 0.52);
+  background: rgba(73, 137, 215, 0.16);
+  color: var(--text-bright);
+}
+
+.scanner-inspector-tab-body {
+  display: grid;
+  gap: 14px;
+}
+
+.scanner-inspector-overview {
+  display: grid;
+  gap: 14px;
+}
+
+.scanner-inspector-hero {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.scanner-inspector-hero > div {
+  min-width: 0;
+}
+
+.scanner-inspector-hero h2 {
+  margin: 0;
+}
+
+.scanner-inspector-hero > div > span {
+  display: block;
+  margin-top: 4px;
+  color: var(--text-muted);
+}
+
+.scanner-inspector-hero .scanner-signal-badge {
+  flex: none;
+  margin-left: auto;
+}
+
+.scanner-inspector-panel,
+.news-health-panel {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid color-mix(in srgb, var(--terminal-line) 84%, transparent);
+  border-radius: 14px;
+  background:
+    linear-gradient(180deg, rgba(15, 22, 34, 0.96), rgba(8, 13, 21, 0.98));
+}
+
+.scanner-inspector-panel strong {
+  color: var(--text-bright);
+}
+
+.scanner-timeline-list {
+  display: grid;
+  gap: 10px;
+}
+
+.scanner-timeline-item {
+  display: grid;
+  gap: 2px;
+  padding: 12px;
+  border: 1px solid rgba(104, 138, 176, 0.12);
+  border-radius: 12px;
+  background: rgba(9, 16, 26, 0.74);
+}
+
+.scanner-timeline-item span,
+.scanner-timeline-item small {
+  color: var(--text-muted);
+}
+
+.scanner-calibration-grid,
+.scanner-explainability-grid,
+.scanner-compare-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.scanner-calibration-card,
+.scanner-explainability-grid div,
+.scanner-compare-card {
+  display: grid;
+  gap: 4px;
+  min-height: 74px;
+  padding: 12px;
+  border: 1px solid rgba(104, 138, 176, 0.12);
+  border-radius: 12px;
+  background: rgba(10, 17, 27, 0.76);
+}
+
+.scanner-calibration-card span,
+.scanner-explainability-grid span,
+.scanner-compare-card span {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.scanner-calibration-card strong,
+.scanner-explainability-grid strong,
+.scanner-compare-card strong {
+  color: var(--text-bright);
+  font-size: 18px;
+}
+
+.scanner-compare-panel {
+  display: grid;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid rgba(92, 180, 255, 0.18);
+  border-radius: 14px;
+  background: rgba(11, 19, 31, 0.92);
+}
+
+@media (max-width: 1599px) {
+  .scanner-workspace-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .scanner-inspector-sticky {
+    position: static;
+  }
+}
+
+@media (max-width: 1279px) {
+  .scanner-queue-card-top,
+  .scanner-queue-card-footer {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .scanner-queue-card-headline {
+    min-width: 100%;
+  }
+}
+
+@media (max-width: 767px) {
+  .scanner-workspace-layout {
+    gap: 14px;
+  }
+
+  .scanner-queue-card,
+  .scanner-inspector-header,
+  .scanner-inspector-panel,
+  .news-health-panel {
+    padding: 14px;
+  }
+
+  .scanner-queue-card-symbol {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .scanner-queue-card-headline,
+  .scanner-calibration-grid,
+  .scanner-explainability-grid,
+  .scanner-compare-grid,
+  .metrics,
+  .detail-stats {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

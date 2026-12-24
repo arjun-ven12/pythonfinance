@@ -2,6 +2,7 @@ import json
 import os
 import argparse
 import math
+import sys
 from datetime import datetime
 
 from execution_manager import (
@@ -84,8 +85,19 @@ def build_proposed_order(
     market_regime=None,
     execution_settings=None,
 ):
-    entry_price, atr = get_entry_and_atr(opportunity)
-    stop_loss, take_profit = calculate_stop_loss_take_profit(entry_price, atr)
+    evaluated = opportunity.get("proposed_order") or {}
+    if evaluated:
+        entry_price = float(evaluated["entry_price"])
+        stop_loss = float(evaluated["stop_loss"])
+        take_profit = float(evaluated["take_profit"])
+    else:
+        entry_price, atr = get_entry_and_atr(opportunity)
+        profile = opportunity.get("trading_horizon") or {}
+        stop_loss, take_profit = calculate_stop_loss_take_profit(
+            entry_price, atr,
+            profile.get("stop_loss_atr_multiple", 1.5),
+            profile.get("take_profit_atr_multiple", 8),
+        )
 
     if stop_loss is None or take_profit is None:
         return None
@@ -96,7 +108,8 @@ def build_proposed_order(
         entry_price=entry_price,
         stop_loss=stop_loss,
     )
-    risk_amount = account_value * risk_per_trade
+    quantity = int(evaluated.get("quantity", quantity))
+    risk_amount = quantity * abs(entry_price - stop_loss)
 
     order = {
         "symbol": opportunity["symbol"],
@@ -109,12 +122,16 @@ def build_proposed_order(
         "country": opportunity.get("country"),
         "is_sgx": bool(opportunity.get("is_sgx")),
         "side": "BUY",
+        "strategyVersionId": opportunity.get("strategyVersionId") or opportunity.get("strategy_version_id"),
+        "strategy_config": opportunity.get("strategy_config"),
+        "matrix_cell_id": (opportunity.get("allocation_matrix_cell") or {}).get("key"),
         "strategy_name": opportunity.get("strategy_name", "EMA/RSI Trend Momentum"),
         "strategy_source": opportunity.get("strategy_source", "python-engine/strategy.py"),
         "entry_price": round(entry_price, 2),
         "stop_loss": round(stop_loss, 2),
         "take_profit": round(take_profit, 2),
         "risk_amount": round(risk_amount, 2),
+        "trailing_distance": evaluated.get("trailing_distance"),
         "quantity": quantity,
         "confidence": opportunity.get("confidence"),
         "opportunity_score": opportunity.get("opportunity_score"),
@@ -353,6 +370,9 @@ def build_trade(order, fill_price, fee):
         "status": "FILLED",
         "filled_at": filled_at,
         "source": order.get("source", "manual_paper_order"),
+        "stop_loss": order.get("stop_loss"),
+        "take_profit": order.get("take_profit"),
+        "trailing_distance": order.get("trailing_distance"),
         "approval_request_id": order.get("approval_request_id"),
     }
 
@@ -432,12 +452,15 @@ def generate_proposed_orders_from_scan_results(
     scan_results,
     proposed_orders_file,
     execution_settings=None,
+    portfolio_state=None,
 ):
     require_user_id(user_id)
     opportunities = scan_results.get("opportunities", [])
     market_regime = scan_results.get("market_regime", {})
     execution_settings = execution_settings or {}
-    account_value = get_account_value()
+    from position_aware_scanner import get_portfolio_value
+
+    account_value = get_portfolio_value(portfolio_state) if portfolio_state is not None else get_account_value()
     risk_per_trade = get_risk_per_trade()
     orders = [
         order
@@ -476,6 +499,7 @@ def parse_args():
     )
     parser.add_argument("--portfolio-json")
     parser.add_argument("--paper-trades-json")
+    parser.add_argument("--input-stdin", action="store_true", help="Read order and state from stdin without OS argument limits.")
     parser.add_argument("--scan-json")
     parser.add_argument("--execution-settings", default="{}")
     return parser.parse_args()
@@ -484,7 +508,13 @@ def parse_args():
 if __name__ == "__main__":
     args = parse_args()
 
-    if args.order_json:
+    if args.input_stdin:
+        payload = json.load(sys.stdin)
+        result = execute_paper_order(payload["order"], args.user_id,
+                                     portfolio_state=payload.get("portfolio"),
+                                     paper_trades_state=payload.get("paper_trades"))
+        print(json.dumps(result))
+    elif args.order_json:
         result = execute_paper_order(
             json.loads(args.order_json),
             args.user_id,

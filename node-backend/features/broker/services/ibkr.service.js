@@ -294,6 +294,14 @@ function createIbkrService({
       if (payload.quantity != null) {
         args.push("--quantity", String(payload.quantity));
       }
+      for (const [flag, value] of [
+        ["--stop-loss", payload.stopLoss ?? payload.stop_loss],
+        ["--take-profit", payload.takeProfit ?? payload.take_profit],
+        ["--trailing-distance", payload.trailingDistance ?? payload.trailing_distance],
+        ["--stop-price", payload.stopPrice ?? payload.stop_price],
+      ]) {
+        if (value != null && (flag === "--stop-price" || String(payload.side).toUpperCase() === "BUY")) args.push(flag, String(value));
+      }
       if (payload.limitPrice != null || payload.limit_price != null) {
         args.push(
           "--limit-price",

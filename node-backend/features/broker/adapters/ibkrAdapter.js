@@ -135,11 +135,12 @@ function createIbkrAdapter({
       canPreviewOrders: Boolean(health.paperMode && config.executionMode === "PAPER_BROKER"),
       canPlaceOrders: Boolean(health.paperMode && config.executionMode === "PAPER_BROKER"),
       canCancelOrders: Boolean(health.paperMode && config.executionMode === "PAPER_BROKER"),
-      canModifyOrders: false,
+      canModifyOrders: Boolean(health.paperMode && config.executionMode === "PAPER_BROKER"),
       canReadExecutions: health.accountLoaded && health.connected,
       liveExecutionEnabled: false,
       readOnly: config.executionMode !== "PAPER_BROKER",
       supports: {
+        protectiveOrders: { supported: true, mode: "NATIVE_BRACKET" },
         accountSummary: { supported: true, mode: "FULL" },
         positions: { supported: true, mode: "FULL" },
         openOrders: { supported: true, mode: "FULL" },
@@ -205,17 +206,40 @@ function createIbkrAdapter({
       error.statusCode = 403;
       throw error;
     }
-    return runAction(userId, "place-paper-order", order);
+    if (String(order.side).toUpperCase() === "BUY" && !(Number(order.stopLoss ?? order.stop_loss) > 0)) {
+      throw new Error("IBKR paper BUY entries require a native protective stop loss.");
+    }
+    const submitted = await runAction(userId, "place-paper-order", order);
+    const children = submitted.protectiveOrders || [];
+    const acceptedChildren = ["Submitted", "PreSubmitted", "Filled"].includes(submitted.order?.status) &&
+      children.length > 0 && children.every((child) =>
+      ["Submitted", "PreSubmitted"].includes(child.status) && child.side === "SELL" &&
+      Number(child.quantity) === Number(order.quantity) && Number(child.parentId) > 0 &&
+      String(child.parentId) === String(submitted.order?.brokerOrderId)) &&
+      children.some((child) => ["STP", "TRAIL"].includes(child.orderType));
+    const exitFilled = submitted.order?.status === "Filled" && Number(submitted.order?.filled) >= Number(order.quantity) &&
+      children.reduce((sum, child) => sum + Number(child.filled || 0), 0) >= Number(submitted.order.filled);
+    if (String(order.side).toUpperCase() === "BUY" &&
+        !((submitted.protectionMode === "BROKER_NATIVE" && submitted.protectionStatus === "ACKNOWLEDGED" && acceptedChildren) ||
+          (submitted.protectionMode === "POSITION_EXITED" && submitted.protectionStatus === "EXIT_FILLED" && exitFilled))) {
+      const error = new Error("Broker protection is not acknowledged; reconcile before retrying.");
+      error.statusCode = 409;
+      error.details = submitted;
+      throw error;
+    }
+    return submitted;
   }
 
   async function cancelOrder(userId, brokerOrderId) {
     return runAction(userId, "cancel-order", { brokerOrderId });
   }
 
-  async function modifyOrder() {
-    const error = new Error("IBKR modifyOrder is not implemented in this adapter yet.");
-    error.statusCode = 501;
-    throw error;
+  async function modifyOrder(userId, order) {
+    const config = await getConfig(userId);
+    if (config.executionMode !== "PAPER_BROKER") throw new Error("Order modification requires PAPER_BROKER mode.");
+    const account = await getAccountSummary(userId);
+    if (!account.paperConfirmed || account.accountMode === "live") throw new Error("Order modification requires a confirmed paper account.");
+    return runAction(userId, "modify-order", order);
   }
 
   async function getOrderStatus(userId, payload) {

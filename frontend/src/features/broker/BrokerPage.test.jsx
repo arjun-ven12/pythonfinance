@@ -1,6 +1,8 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+vi.mock("./components/ExecutionOperatorPanel", () => ({ default: () => null }));
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import BrokerPage, { sanitizeBrokerConfigForStorage } from "./BrokerPage";
+import BrokerPage from "./BrokerPage";
+import { sanitizeBrokerConfigForStorage } from "./brokerStorage";
 
 vi.mock("./hooks/brokerApi", () => ({
   brokerRequest: vi.fn(),
@@ -237,7 +239,21 @@ describe("BrokerPage storage hardening", () => {
 
     renderPage();
 
-    expect((await screen.findByLabelText("Port")).value).toBe("11111");
+    await waitFor(() => expect(screen.getByLabelText("Port").value).toBe("11111"));
+  });
+
+  it("waits for delayed backend config and preserves subsequent user edits", async () => {
+    window.localStorage.setItem("brokerCenterDraftConfig", JSON.stringify({ MOOMOO: { port: "33333" } }));
+    let resolveConfig;
+    getBrokerConfig.mockImplementationOnce(() => new Promise((resolve) => { resolveConfig = resolve; }));
+    renderPage();
+    expect(screen.getByLabelText("Port").value).toBe("33333");
+    await act(async () => resolveConfig({ config: { host: "127.0.0.1", port: 11111, transport: "websocket" } }));
+    await waitFor(() => expect(screen.getByLabelText("Port").value).toBe("11111"));
+    fireEvent.change(screen.getByLabelText("Port"), { target: { value: "22222" } });
+    await waitFor(() => {
+      expect(JSON.parse(window.localStorage.getItem("brokerCenterDraftConfig")).MOOMOO.port).toBe("22222");
+    });
   });
 
   it("secret fields do not persist to localStorage", async () => {

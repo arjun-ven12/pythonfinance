@@ -13,15 +13,17 @@ test("walk-forward summary measures OOS decay and stability", () => {
   const result = buildWalkForwardSummary({
     mode: "ANCHORED",
     segments: [
-      { phase: "TRAIN", returnPct: 20, sharpe: 1.2, maxDrawdown: -8 },
-      { phase: "VALIDATE", returnPct: 12, sharpe: 0.9, maxDrawdown: -10 },
-      { phase: "TEST", returnPct: 6, sharpe: 0.5, maxDrawdown: -12 },
+      { phase: "TRAIN", startDate: "2021-01-01", endDate: "2022-01-01", returnPct: 20, sharpe: 1.2, maxDrawdown: -8 },
+      { phase: "VALIDATE", startDate: "2022-01-02", endDate: "2023-01-02", returnPct: 12, sharpe: 0.9, maxDrawdown: -10 },
+      { phase: "TEST", startDate: "2023-01-03", endDate: "2024-01-03", returnPct: 6, sharpe: 0.5, maxDrawdown: -12,
+        tradeCount: 5, metrics: { initial_cash: 100, equity_curve: [{ equity: 100 }, { equity: 106 }] } },
     ],
   });
 
   assert.equal(result.summary.isReturn, 16);
   assert.equal(result.summary.oosReturn, 6);
-  assert.equal(result.summary.returnDecay, 10);
+  assert.ok(Math.abs(result.summary.returnDecay - 10) < 0.02);
+  assert.equal(result.summary.comparisonBasis, "ANNUALIZED_WINDOW_RETURNS");
   assert.ok(result.summary.stabilityScore > 0);
   assert.equal(result.summary.outOfRegimeStability.pass, false);
 });

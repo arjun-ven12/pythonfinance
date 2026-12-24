@@ -19,44 +19,44 @@ function createPortfolioController(deps) {
   return {
     async listCopilotProposals(req, res) {
       try { res.json({ proposals: await portfolioProposalService.list(req.user.id) }); }
-      catch (error) { res.status(error.statusCode || 500).json({ error: error.message }); }
+      catch (error) { res.status(error.statusCode || 500).json({ error: error.message, code: error.code, details: error.details }); }
     },
 
     async saveCopilotProposal(req, res) {
       try { res.status(201).json(await portfolioProposalService.save(req.user.id, req.body || {})); }
-      catch (error) { res.status(error.statusCode || 500).json({ error: error.message }); }
+      catch (error) { res.status(error.statusCode || 500).json({ error: error.message, code: error.code, details: error.details }); }
     },
 
     async approveCopilotProposal(req, res) {
       try { res.json(await portfolioProposalService.approve(req.user.id, req.params.id, req.body?.reason)); }
-      catch (error) { res.status(error.statusCode || 500).json({ error: error.message }); }
+      catch (error) { res.status(error.statusCode || 500).json({ error: error.message, code: error.code, details: error.details }); }
     },
 
     async rejectCopilotProposal(req, res) {
       try { res.json(await portfolioProposalService.reject(req.user.id, req.params.id, req.body?.reason)); }
-      catch (error) { res.status(error.statusCode || 500).json({ error: error.message }); }
+      catch (error) { res.status(error.statusCode || 500).json({ error: error.message, code: error.code, details: error.details }); }
     },
 
     async recommendWithCopilot(req, res) {
       try { res.json(await portfolioAdvisorService.recommend(req.user.id, req.body || {})); }
-      catch (error) { res.status(error.statusCode || 500).json({ error: error.message }); }
+      catch (error) { res.status(error.statusCode || 500).json({ error: error.message, code: error.code, details: error.details }); }
     },
 
     async simulateWithCopilot(req, res) {
       try { res.json(await portfolioAdvisorService.scenario(req.user.id, req.body || {})); }
-      catch (error) { res.status(error.statusCode || 500).json({ error: error.message }); }
+      catch (error) { res.status(error.statusCode || 500).json({ error: error.message, code: error.code, details: error.details }); }
     },
 
     async compareWithCopilot(req, res) {
       try { res.json(await portfolioAdvisorService.compare(req.user.id, req.body || {})); }
-      catch (error) { res.status(error.statusCode || 500).json({ error: error.message }); }
+      catch (error) { res.status(error.statusCode || 500).json({ error: error.message, code: error.code, details: error.details }); }
     },
 
     async generateCopilotOverview(req, res) {
       try {
         res.json(await portfolioCopilotService.generateOverview(req.user.id, req.body || {}));
       } catch (error) {
-        res.status(error.statusCode || 500).json({ error: error.message });
+        res.status(error.statusCode || 500).json({ error: error.message, code: error.code, details: error.details });
       }
     },
 
@@ -64,7 +64,7 @@ function createPortfolioController(deps) {
       try {
         res.json(await portfolioCopilotService.ask(req.user.id, req.body || {}));
       } catch (error) {
-        res.status(error.statusCode || 500).json({ error: error.message });
+        res.status(error.statusCode || 500).json({ error: error.message, code: error.code, details: error.details });
       }
     },
 
@@ -73,7 +73,7 @@ function createPortfolioController(deps) {
         await syncProposedTradesFromJson(req.user.id);
         res.json(await buildRiskDashboardFromDatabase(req.user.id));
       } catch (error) {
-        res.status(500).json({ error: error.message });
+        res.status(500).json({ error: error.message, code: error.code, details: error.details });
       }
     },
 
@@ -85,7 +85,7 @@ function createPortfolioController(deps) {
           )
         );
       } catch (error) {
-        res.status(500).json({ error: error.message });
+        res.status(500).json({ error: error.message, code: error.code, details: error.details });
       }
     },
 
@@ -121,7 +121,7 @@ function createPortfolioController(deps) {
             : null,
         }));
       } catch (error) {
-        res.status(500).json({ error: error.message });
+        res.status(500).json({ error: error.message, code: error.code, details: error.details });
       }
     },
 
@@ -146,7 +146,7 @@ function createPortfolioController(deps) {
           },
         }));
       } catch (error) {
-        res.status(error.statusCode || 500).json({ error: error.message });
+        res.status(error.statusCode || 500).json({ error: error.message, code: error.code, details: error.details });
       }
     },
 
@@ -154,7 +154,7 @@ function createPortfolioController(deps) {
       try {
         res.json(await verifyUserLedger(req.user.id));
       } catch (error) {
-        res.status(500).json({ error: error.message });
+        res.status(500).json({ error: error.message, code: error.code, details: error.details });
       }
     },
 

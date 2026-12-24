@@ -77,6 +77,7 @@ export const TAB_TO_ROUTE = Object.freeze({
   IBKR: "/broker",
   Settings: "/settings",
   "Admin Dashboard": "/admin",
+  Subscription: "/subscription",
 });
 
 const NAV_TABS = Object.freeze({
@@ -125,7 +126,9 @@ export function canAccessPage(user, pageKey) {
 }
 
 export function canAccessTab(user, tab) {
-  const pageKey = TAB_TO_PAGE_KEY[getTabAccessKey(tab)];
+  const key = getTabAccessKey(tab);
+  if (key === "Subscription") return isVerifiedUser(user);
+  const pageKey = TAB_TO_PAGE_KEY[key];
   return pageKey ? canAccessPage(user, pageKey) : false;
 }
 

@@ -120,11 +120,9 @@ def get_opportunity_price(opportunity):
 
 
 def estimate_atr(opportunity, entry_price):
-    return max(
-        parse_float(opportunity.get("atr")),
-        parse_float(opportunity.get("atr_14")),
-        entry_price * 0.03,
-    )
+    return (parse_float(opportunity.get("atr"))
+            or parse_float(opportunity.get("atr_14"))
+            or entry_price * 0.03)
 
 
 def build_proposed_order_from_opportunity(
@@ -164,6 +162,7 @@ def build_proposed_order_from_opportunity(
         "stop_loss": round(stop_loss, 4),
         "take_profit": round(take_profit, 4),
         "sector": opportunity.get("sector") or "UNKNOWN",
+        "trailing_distance": atr * parse_float(horizon_profile.get("trailing_stop_atr_multiple"), 0),
     }
 
 

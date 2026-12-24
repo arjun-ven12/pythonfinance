@@ -1,3 +1,4 @@
+import { UsageIndicator } from "../subscriptions/FeatureAccess";
 import MetricCard from "../../components/common/MetricCard";
 
 export default function AlertsPage({
@@ -14,6 +15,7 @@ export default function AlertsPage({
   formatPercent,
   handleAlertAction,
   handleCreateAlertRule,
+  handleDeleteAlertRule,
   handleSaveTelegramChannel,
   handleSendTelegramTest,
   handleVerifyTelegramChannel,
@@ -115,6 +117,7 @@ export default function AlertsPage({
         <div>
           <p className="eyebrow">Rule Builder</p>
           <h3>{alertRules.length} rules</h3>
+          <UsageIndicator quota="customAlerts" />
         </div>
       </div>
       <div className="settings-grid compact">
@@ -166,9 +169,11 @@ export default function AlertsPage({
       </button>
       {alertRules.length > 0 && (
         <div className="tag-row">
-          {alertRules.slice(0, 6).map((rule) => (
+          {alertRules.map((rule) => (
             <span className="market-badge" key={rule.id}>
               {rule.name}
+              {handleDeleteAlertRule && <button type="button" aria-label={`Delete alert rule ${rule.name}`}
+                onClick={() => handleDeleteAlertRule(rule.id)}>×</button>}
             </span>
           ))}
         </div>

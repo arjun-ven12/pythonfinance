@@ -277,6 +277,10 @@ def get_recommendation(
     ):
         return False, "WAIT", "HIGH", violations, checklist
 
+    if news_filter_result.get("automatic_execution_allowed") is False or openai_reasoning.get("fallbackUsed"):
+        checklist.append("Risk-provider coverage is incomplete; manual review is required.")
+        return True, "WAIT", "MEDIUM", violations, checklist
+
     if major_event_risk:
         return True, "WAIT", "MEDIUM", violations, checklist
 
@@ -315,7 +319,7 @@ def analyze_pre_trade(
     }
 
     try:
-        portfolio_state = context.get("portfolio")
+        portfolio_state = context.get("portfolio_state", context.get("portfolio"))
         if portfolio_state is None:
             raise ValueError("The user portfolio state could not be loaded.")
     except Exception as error:
@@ -460,7 +464,7 @@ def analyze_pre_trade(
             f"{horizon_profile['signal_threshold']}."
         )
 
-    if blockers and not simulation_mode:
+    if blockers:
         allow_trade = False
         recommendation = "REJECT"
         risk_level = "HIGH"

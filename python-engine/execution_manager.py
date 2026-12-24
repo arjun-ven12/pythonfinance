@@ -74,6 +74,11 @@ def evaluate_execution_route(order, opportunity, market_regime, settings=None):
     if opportunity.get("high_risk_flag"):
         approval_reasons.append("High-risk universe trade requires manual review.")
 
+    if (opportunity.get("news_filter") or {}).get("automatic_execution_allowed") is False:
+        approval_reasons.append("Event calendar coverage is incomplete; manual review is required.")
+    if (opportunity.get("openai_news_reasoning") or {}).get("fallbackUsed"):
+        approval_reasons.append("AI risk assessment is unavailable; manual review is required.")
+
     if has_high_risk_news(opportunity):
         approval_reasons.append("High-risk news or event context.")
 
@@ -138,7 +143,7 @@ def evaluate_execution_route(order, opportunity, market_regime, settings=None):
             "high_risk_manual_review_required": True,
         }
 
-    if mode == "SEMI_AUTOMATED" and approval_reasons:
+    if approval_reasons:
         return {
             "mode": mode,
             "route": "REQUEST_APPROVAL",

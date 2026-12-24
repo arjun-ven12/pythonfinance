@@ -1,7 +1,9 @@
+const { executionPrice } = require("../../../services/executionQuote");
 function createPreTradeService({
   appendOutput,
   getDefaultExecutionSettings,
   getPortfolioForUser,
+  getQuote = null,
   getProcessFailureMessage,
   getPythonAiGatewayEnv = () => ({}),
   getPythonPath,
@@ -97,6 +99,7 @@ function createPreTradeService({
 
   async function runPreTradeAnalysis(userId, body) {
     const ownerId = requireUserId(userId);
+    if (body?.executionCheck && getQuote) body = { ...body, entryPrice: executionPrice(await getQuote(ownerId, body.symbol)) };
     const context = await buildPreTradeContext(ownerId, body || {});
 
     return new Promise((resolve, reject) => {
@@ -137,7 +140,7 @@ function createPreTradeService({
         }
 
         try {
-          resolve(parseJsonOutput(stdout));
+          resolve({ ...parseJsonOutput(stdout), validated_price: Number(body.entryPrice ?? body.entry_price) });
         } catch (error) {
           error.details = { stdout, stderr };
           reject(error);

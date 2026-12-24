@@ -60,7 +60,7 @@ export default function AppShell({
   user,
 }) {
   const [isNavDrawerOpen, setIsNavDrawerOpen] = useState(false);
-  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() => typeof window !== "undefined" && window.localStorage.getItem(SIDEBAR_COLLAPSE_STORAGE_KEY) === "true");
   const navTabs = useMemo(() => flattenTabs(tabSections, tabs), [tabSections, tabs]);
   const primaryMobileTabs = ["Dashboard", "Scanner", "Approvals", "Portfolio"];
   const bottomTabs = primaryMobileTabs
@@ -72,11 +72,6 @@ export default function AppShell({
     setIsNavDrawerOpen(false);
   };
 
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const storedValue = window.localStorage.getItem(SIDEBAR_COLLAPSE_STORAGE_KEY);
-    setIsSidebarCollapsed(storedValue === "true");
-  }, []);
 
   useEffect(() => {
     if (typeof window === "undefined") return;

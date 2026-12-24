@@ -2,7 +2,6 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import WatchlistPage from "./WatchlistPage";
-import { __resetStockPriceChartTestCache } from "../../components/stocks/StockPriceChart";
 
 function mockJsonResponse(payload) {
   return Promise.resolve(
@@ -16,7 +15,6 @@ function mockJsonResponse(payload) {
 describe("WatchlistPage", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
-    __resetStockPriceChartTestCache();
     window.ResizeObserver = class {
       observe() {}
       unobserve() {}

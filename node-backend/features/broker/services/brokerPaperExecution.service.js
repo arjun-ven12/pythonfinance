@@ -11,7 +11,6 @@ const ACTIVE_BROKER_ORDER_STATUSES = new Set([
 const RETRYABLE_BROKER_ORDER_STATUSES = new Set([
   "CANCELLED",
   "EXPIRED",
-  "SUBMIT_FAILED",
   "REJECTED",
 ]);
 const TERMINAL_BROKER_ORDER_STATUSES = new Set([
@@ -19,7 +18,6 @@ const TERMINAL_BROKER_ORDER_STATUSES = new Set([
   "CANCELLED",
   "EXPIRED",
   "REJECTED",
-  "SUBMIT_FAILED",
 ]);
 const BROKER_ORDER_SYNC_DEDUPE_MS = 3000;
 
@@ -463,6 +461,21 @@ function createBrokerPaperExecutionService({
 }) {
   const brokerOrderSyncState = new Map();
 
+  function assertPaperOrder(order) {
+    if (String(order?.mode || "").startsWith("LIVE_") || String(order?.tradeEnv || order?.defaultTrdEnv || "").toUpperCase() === "REAL") {
+      const error = new Error("Live orders cannot be imported, edited or reconciled through paper accounting."); error.statusCode = 409; throw error;
+    }
+  }
+  async function assertPaperEnvironment(userId, input = {}) {
+    assertPaperOrder(input);
+    if (!readResolvedBrokerConfigForUser) return;
+    const resolved = await readResolvedBrokerConfigForUser(userId);
+    if (String(resolved?.config?.tradeEnv || resolved?.config?.defaultTrdEnv || "").toUpperCase() === "REAL" || String(resolved?.executionMode || "").startsWith("LIVE_")) {
+      const error = new Error("Live broker state is reconciled by the execution controller and cannot enter paper accounting.");
+      error.statusCode = 409; throw error;
+    }
+  }
+
   async function getRuntimeInput(userId, input = {}) {
     const resolved = readResolvedBrokerConfigForUser
       ? await readResolvedBrokerConfigForUser(userId)
@@ -555,6 +568,7 @@ function createBrokerPaperExecutionService({
   }
 
   async function synchronizeOrders(userId, options = {}) {
+    await assertPaperEnvironment(userId, options.runtimeInput);
     const ownerId = requireUserId(userId);
     const runtimeInput = await getRuntimeInput(ownerId, options.runtimeInput || {});
     const forceRefresh = Boolean(options.forceRefresh);
@@ -619,6 +633,7 @@ function createBrokerPaperExecutionService({
 
       const localOrdersNeedingDirectRefresh = persistedOrders.filter(
         (order) =>
+          !String(order.mode || "").startsWith("LIVE_") &&
           order?.brokerOrderId &&
           isActiveBrokerOrderStatus(order.status) &&
           !remoteOrderMap.has(String(order.brokerOrderId))
@@ -669,6 +684,8 @@ function createBrokerPaperExecutionService({
               existingOrder,
               adapter.provider
             );
+            assertPaperOrder(remoteOrder);
+            assertPaperOrder(existingOrder);
 
             if (existingOrder) {
               if (!hasMeaningfulOrderChange(existingOrder, nextOrder)) {
@@ -789,11 +806,20 @@ function createBrokerPaperExecutionService({
   }
 
   async function prepareExecution(userId, approvalId, input = {}) {
+    await assertPaperEnvironment(userId, input.runtimeInput);
     const ownerId = requireUserId(userId);
     const adapter = await getAdapterForUser(ownerId);
     const runtimeInput = await getRuntimeInput(ownerId, input.runtimeInput || {});
     const approval = await assertApprovedRequest(ownerId, approvalId);
     const orderPayload = getRequestOrderPayload(approval);
+    if (String(approval.side).toUpperCase() === "BUY") {
+      const capabilities = await adapter.getCapabilities(ownerId, runtimeInput);
+      if (!capabilities.supports?.protectiveOrders?.supported || !(Number(approval.stopLoss) > 0)) {
+        const error = new Error("Broker entry blocked: a native protective stop and a supporting adapter are required.");
+        error.statusCode = 409;
+        throw error;
+      }
+    }
     const preTradeAnalysis = await runPreTradeAnalysis(ownerId, {
       symbol: approval.symbol,
       side: approval.side,
@@ -802,6 +828,7 @@ function createBrokerPaperExecutionService({
       stopLoss: approval.stopLoss,
       takeProfit: approval.takeProfit,
       simulationMode: true,
+          executionCheck: true,
     });
 
     const manualOverride = Boolean(input.manualOverride);
@@ -811,7 +838,7 @@ function createBrokerPaperExecutionService({
       preTradeAnalysis
     );
 
-    if (!preTradeAnalysis.allow_trade && !manualOverride) {
+    if ((!preTradeAnalysis.allow_trade || preTradeAnalysis.recommendation !== "EXECUTE") && !manualOverride) {
       const analysisUpdate = buildAnalysisUpdate(attributedPreTradeAnalysis);
       const updated = await updateApprovalRequestRecord(
         approval.id,
@@ -838,7 +865,7 @@ function createBrokerPaperExecutionService({
     );
     if (
       existingOrder &&
-      !RETRYABLE_BROKER_ORDER_STATUSES.has(normalizeStatus(existingOrder.status))
+      (!RETRYABLE_BROKER_ORDER_STATUSES.has(normalizeStatus(existingOrder.status)) || Number(existingOrder.filledQuantity || 0) > 0)
     ) {
       const error = new Error("A broker paper order already exists for this approval.");
       error.statusCode = 409;
@@ -880,9 +907,11 @@ function createBrokerPaperExecutionService({
   }
 
   async function syncOrder(userId, brokerOrderRecordId, options = {}) {
+    await assertPaperEnvironment(userId, options.runtimeInput);
     const ownerId = requireUserId(userId);
     const runtimeInput = await getRuntimeInput(ownerId, options.runtimeInput || {});
     let order = await brokerOrdersRepository.getOrderById(ownerId, brokerOrderRecordId);
+    assertPaperOrder(order);
     if (!order) {
       const error = new Error("Broker order not found.");
       error.statusCode = 404;
@@ -1042,6 +1071,7 @@ function createBrokerPaperExecutionService({
   }
 
   async function importExternalOrder(userId, input = {}) {
+    await assertPaperEnvironment(userId, input.runtimeInput);
     const ownerId = requireUserId(userId);
     const adapter = await getAdapterForUser(ownerId);
     const runtimeInput = await getRuntimeInput(ownerId, input.runtimeInput || {});
@@ -1051,6 +1081,7 @@ function createBrokerPaperExecutionService({
       symbol: input.symbol || null,
     }, runtimeInput);
     const remoteOrder = statusResult?.order || null;
+    assertPaperOrder(remoteOrder);
 
     if (!remoteOrder?.brokerOrderId) {
       const error = new Error("Broker order could not be loaded for import.");
@@ -1209,16 +1240,20 @@ function createBrokerPaperExecutionService({
       })
     );
 
+    let submissionConfirmed = false;
     try {
       const submitResult = await prepared.adapter.placeOrder(ownerId, {
         ...prepared.orderPayload,
         symbol: prepared.approval.symbol,
         side: prepared.approval.side,
         quantity: prepared.approval.quantity,
+        stopLoss: prepared.approval.side === "BUY" ? prepared.approval.stopLoss : null,
+        takeProfit: prepared.approval.side === "BUY" ? prepared.approval.takeProfit : null,
         limitPrice: prepared.approval.entryPrice ?? null,
         clientOrderId,
       }, prepared.runtimeInput);
 
+      submissionConfirmed = true;
       const submittedOrder = await prisma.run((db) =>
         db.$transaction(async (transaction) => {
           await brokerOrdersRepository.appendEvent(
@@ -1273,15 +1308,15 @@ function createBrokerPaperExecutionService({
             transaction,
             ownerId,
             initialOrder.id,
-            "SUBMIT_FAILED",
+            submissionConfirmed ? "SYNC_FAILED" : "SUBMISSION_UNKNOWN",
             {
               error: error.message,
               details: error.details || null,
             }
           );
           await brokerOrdersRepository.updateOrder(transaction, ownerId, initialOrder.id, {
-            status: "SUBMIT_FAILED",
-            remainingQuantity: 0,
+            status: submissionConfirmed ? "SUBMITTED" : "SUBMISSION_UNKNOWN",
+            remainingQuantity: initialOrder.quantity,
             lastUpdatedAt: new Date(),
             metadata: {
               ...(initialOrder.metadata || {}),
@@ -1296,9 +1331,11 @@ function createBrokerPaperExecutionService({
   }
 
   async function cancelOrder(userId, brokerOrderRecordId) {
+    await assertPaperEnvironment(userId);
     const ownerId = requireUserId(userId);
     const runtimeInput = await getRuntimeInput(ownerId);
     const order = await brokerOrdersRepository.getOrderById(ownerId, brokerOrderRecordId);
+    assertPaperOrder(order);
     if (!order) {
       const error = new Error("Broker order not found.");
       error.statusCode = 404;
@@ -1333,8 +1370,10 @@ function createBrokerPaperExecutionService({
   }
 
   async function markOrderCancelled(userId, brokerOrderRecordId, options = {}) {
+    await assertPaperEnvironment(userId);
     const ownerId = requireUserId(userId);
     const order = await brokerOrdersRepository.getOrderById(ownerId, brokerOrderRecordId);
+    assertPaperOrder(order);
     if (!order) {
       const error = new Error("Broker order not found.");
       error.statusCode = 404;

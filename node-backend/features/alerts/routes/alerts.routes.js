@@ -1,6 +1,7 @@
 const express = require("express");
 
 function createNotificationsRouter({
+  usage,
   alertDeliveryService,
   alertRepository,
   readAlertsForApi,
@@ -75,10 +76,19 @@ function createNotificationsRouter({
 
   router.post("/alert-rules", async (req, res, next) => {
     try {
-      res.json(await alertRepository.createRule(req.user.id, req.body || {}));
+      res.json(await alertRepository.createRule(req.user.id, req.body || {}, usage));
     } catch (error) {
       next(error);
     }
+  });
+
+  router.delete("/alert-rules/:id", async (req, res) => {
+    const deleted = await alertRepository.deleteRule(req.user.id, req.params.id);
+    if (!deleted) {
+      res.status(404).json({ code: "RESOURCE_OWNERSHIP_VIOLATION", error: "The requested resource was not found." });
+      return;
+    }
+    res.status(204).end();
   });
 
   router.post("/alerts/mute-category", async (req, res, next) => {

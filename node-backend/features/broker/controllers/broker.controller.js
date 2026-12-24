@@ -43,6 +43,8 @@ function createBrokerController(deps) {
     if (!brokerPaperExecutionService || !brokerService) return null;
     const provider = await brokerService.getProvider(userId);
     if (provider === "INTERNAL_PAPER") return null;
+    const resolved = brokerConfigService?.readResolvedBrokerConfig && await brokerConfigService.readResolvedBrokerConfig(userId);
+    if (resolved?.config?.tradeEnv === "REAL") return { skipped: true, reason: "USE_LIVE_EXECUTION_RECONCILIATION" };
     return brokerPaperExecutionService.synchronizeOrders(userId, options);
   }
 
@@ -390,6 +392,8 @@ function createBrokerController(deps) {
           return;
         }
 
+        const resolved = brokerConfigService?.readResolvedBrokerConfig && await brokerConfigService.readResolvedBrokerConfig(req.user.id);
+        if (resolved?.config?.tradeEnv === "REAL") { res.status(409).json({ error: "Live balances cannot be mirrored into paper accounting. Use execution reconciliation." }); return; }
         const brokerAccount = await brokerService.getAccountSummary(req.user.id);
         const syncResult = await syncLedgerFromBrokerAccount(
           req.user.id,

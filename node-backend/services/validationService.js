@@ -1,6 +1,6 @@
 const fs = require("fs");
 const path = require("path");
-const { spawn } = require("child_process");
+const { spawn } = require("./managedProcess");
 const prisma = require("./prisma");
 const { requireUserId } = require("../repositories/ownership");
 
@@ -790,10 +790,12 @@ async function evaluateValidationSignals(userId, { limit = 100, horizonKey = "5D
   let evaluated = 0;
   let failed = 0;
   let skipped = 0;
+  const pricesBySymbol = new Map();
 
   for (const signal of signals) {
     try {
-      const prices = await fetchSymbolPrices(signal.symbol);
+      if (!pricesBySymbol.has(signal.symbol)) pricesBySymbol.set(signal.symbol, fetchSymbolPrices(signal.symbol));
+      const prices = await pricesBySymbol.get(signal.symbol);
       const evaluation = calculateEvaluation(signal, prices, horizon);
 
       if (!evaluation) {

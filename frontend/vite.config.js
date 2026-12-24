@@ -11,9 +11,9 @@ function securityHeaders(apiBaseUrl) {
     "frame-ancestors 'none'",
     "form-action 'self'",
     "script-src 'self' 'unsafe-inline'",
-    "style-src 'self' 'unsafe-inline'",
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
     "img-src 'self' data: blob: https:",
-    "font-src 'self' data:",
+    "font-src 'self' data: https://fonts.gstatic.com",
     `connect-src 'self' ${apiOrigin} ${apiWsOrigin} ws://localhost:5173 ws://127.0.0.1:5173`,
     `report-uri ${apiOrigin}/api/security/csp-report`,
   ].join('; ')
@@ -36,6 +36,7 @@ export default defineConfig(({ mode }) => {
 
   return {
     plugins: [react()],
+    test: { setupFiles: ["./src/test/setup.js"] },
     build: {
       target: 'es2017',
     },

@@ -406,19 +406,9 @@ def build_default_providers(as_of=None, mode=None):
             FinnhubCompanyNewsProvider(),
         ]
 
-    return [
-        EarningsProvider(),
-        MacroProvider(),
-        UnavailableEventProvider(
-            "fed",
-            "Fed provider unavailable.",
-        ),
-        UnavailableEventProvider(
-            "sec_filings",
-            "SEC filings provider unavailable.",
-        ),
-        FinnhubCompanyNewsProvider(),
-    ]
+    from live_event_providers import FinnhubEventProvider
+    return [FinnhubEventProvider(name) for name in ("earnings", "macro", "fed", "sec_filings")] + [FinnhubCompanyNewsProvider()]
+
 
 
 def collect_events_with_status(symbol, as_of=None, providers=None, mode=None):
@@ -596,6 +586,9 @@ def evaluate_news_filter(
         }
         for status in provider_status
     }
+    required = {"earnings", "macro", "fed"}
+    available = {status["provider"] for status in provider_status if status.get("success")}
+    result["automatic_execution_allowed"] = required.issubset(available)
     return result
 
 

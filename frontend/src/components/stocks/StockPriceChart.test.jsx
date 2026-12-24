@@ -1,7 +1,8 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import StockPriceChart, { __resetStockPriceChartTestCache } from "./StockPriceChart";
+import StockPriceChart from "./StockPriceChart";
+import { __resetApiClientTestState } from "../../services/apiClient";
 import { disconnectMarketData } from "../../features/marketData/services/marketDataService";
 
 function mockJsonResponse(payload, status = 200) {
@@ -16,19 +17,19 @@ function mockJsonResponse(payload, status = 200) {
 describe("StockPriceChart", () => {
   beforeEach(() => {
     cleanup();
+    __resetApiClientTestState();
     vi.restoreAllMocks();
     disconnectMarketData();
-    __resetStockPriceChartTestCache();
-    global.ResizeObserver = class {
+    globalThis.ResizeObserver = class {
       observe() {}
       unobserve() {}
       disconnect() {}
     };
-    global.WebSocket = class {
+    globalThis.WebSocket = class {
       static OPEN = 1;
       static CONNECTING = 0;
       constructor() {
-        this.readyState = global.WebSocket.OPEN;
+        this.readyState = globalThis.WebSocket.OPEN;
       }
       addEventListener() {}
       close() {}

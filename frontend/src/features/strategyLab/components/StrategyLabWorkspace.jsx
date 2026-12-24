@@ -1,3 +1,4 @@
+import { FeatureAccess, UsageIndicator } from "../../subscriptions/FeatureAccess";
 import { DEFAULT_PARAMETER_SWEEP } from "../constants";
 import { getDeploymentScore } from "../utils/deploymentScore";
 import { getRunDrawdownData, getRunEquityData, getRollingReturnData } from "../utils/equityCharts";
@@ -231,6 +232,8 @@ export default function StrategyLabWorkspace({
         ))}
       </div>
 
+      <div className="subscription-usage-grid"><UsageIndicator quota="savedStrategies" /><UsageIndicator quota="backtests" /></div>
+
       {strategyLabSection === "Library" && (
         <StrategyLibrary
           activeSetData={activeSetData}
@@ -338,7 +341,8 @@ export default function StrategyLabWorkspace({
       )}
 
       {strategyLabSection === "Optimize" && (
-        <ParameterSweep
+        <FeatureAccess feature="strategy.optimisation">
+<ParameterSweep
           error={error}
           experiments={experiments}
           latestSweep={latestSweep}
@@ -352,6 +356,7 @@ export default function StrategyLabWorkspace({
           sweepResults={sweepResults}
           updateSweepConfig={updateSweepConfig}
         />
+        </FeatureAccess>
       )}
 
       {strategyLabSection === "Insights" && (
@@ -368,36 +373,45 @@ export default function StrategyLabWorkspace({
           />
           <StrategyLifecycleDashboard lifecycle={strategyLifecycleDashboard} />
           <StrategyLeaderboard leaderboard={strategyLeaderboard} />
-          <WalkForwardPanel
+          <FeatureAccess feature="backtest.walk_forward">
+<WalkForwardPanel
             onRun={onRunWalkForward}
             result={walkForwardResult}
             running={runningWalkForwardExperimentId === selectedExperiment?.id}
             selectedExperiment={selectedExperiment}
           />
-          <RegimeHeatmap
+        </FeatureAccess>
+          <FeatureAccess feature="research.regime">
+<RegimeHeatmap
             onRun={onRunRegimeAnalysis}
             result={regimeAnalysisResult}
             running={runningRegimeExperimentId === selectedExperiment?.id}
             selectedExperiment={selectedExperiment}
           />
+        </FeatureAccess>
+          <FeatureAccess feature="research.monte_carlo">
           <MonteCarloPanel
             onRun={onRunStressTest}
             result={stressResult}
             running={runningStressExperimentId === selectedExperiment?.id}
             selectedExperiment={selectedExperiment}
           />
-          <StrategyPortfolioSimulation
+          </FeatureAccess>
+          <FeatureAccess feature="portfolio.multi_strategy">
+<StrategyPortfolioSimulation
             experiments={experiments}
             onRun={onRunPortfolioSimulation}
             result={strategyPortfolioResult}
             running={runningPortfolioSimulation}
           />
+        </FeatureAccess>
           <StrategyEvolutionTimeline memory={strategyMemory} />
         </div>
       )}
 
       {strategyLabSection === "Deployment & Allocation" && (
-        <StrategyDeploymentAllocation
+        <FeatureAccess feature="portfolio.multi_strategy">
+<StrategyDeploymentAllocation
           dashboard={strategyDeploymentAllocation}
           matrixReplayResult={strategyMatrixReplayResult}
           onSave={onSaveDeploymentAllocation}
@@ -416,6 +430,7 @@ export default function StrategyLabWorkspace({
           stockUniverses={stockUniverses}
           runningMatrixReplay={runningMatrixReplay}
         />
+        </FeatureAccess>
       )}
     </section>
   );

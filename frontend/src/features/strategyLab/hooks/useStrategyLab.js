@@ -1,3 +1,4 @@
+import { useEntitlements } from "../../subscriptions/entitlementContext";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { API_BASE_URL, apiFetch as fetch } from "../../../services/apiClient";
 import {
@@ -21,6 +22,12 @@ export default function useStrategyLab({
   defaultStrategyExperiment,
   getUserStorageKey,
 }) {
+  const platform = useEntitlements();
+  const features = platform?.capabilities?.features;
+  const canAdvanced = !platform || Boolean(features?.["strategy.advanced"].allowed);
+  const canAllocate = !platform || Boolean(features?.["portfolio.multi_strategy"].allowed);
+  const canStress = !platform || Boolean(features?.["research.monte_carlo_advanced"].allowed && features?.["research.stress_testing"].allowed);
+
   const [strategyExperimentsData, setStrategyExperimentsData] = useState({ experiments: [] });
   const [strategyLabError, setStrategyLabError] = useState("");
   const [activeStrategyExperimentId, setActiveStrategyExperimentId] = useState(() =>
@@ -123,6 +130,7 @@ export default function useStrategyLab({
   }, [activeStrategyStorageKey, getUserStorageKey]);
 
   const fetchStrategyActiveSet = useCallback(async () => {
+    if (!canAllocate) return null;
     try {
       const result = await apiRequest(`${API_BASE_URL}/api/strategy-active-set`, {
         forceRefresh: true,
@@ -134,9 +142,10 @@ export default function useStrategyLab({
       setStrategyLabError((current) => current || err.message);
       return null;
     }
-  }, []);
+  }, [canAllocate]);
 
   const fetchStrategyLifecycleDashboard = useCallback(async () => {
+    if (!canAdvanced) return null;
     try {
       const result = await apiRequest(`${API_BASE_URL}/api/strategy-lifecycle`, {
         forceRefresh: true,
@@ -148,9 +157,10 @@ export default function useStrategyLab({
       setStrategyLabError((current) => current || err.message);
       return null;
     }
-  }, []);
+  }, [canAdvanced]);
 
   const fetchStrategyDeploymentAllocation = useCallback(async () => {
+    if (!canAllocate) return null;
     try {
       const result = await apiRequest(`${API_BASE_URL}/api/strategy-deployment-allocation`, {
         forceRefresh: true,
@@ -162,7 +172,7 @@ export default function useStrategyLab({
       setStrategyLabError((current) => current || err.message);
       return null;
     }
-  }, []);
+  }, [canAllocate]);
 
   const handleSetActiveStrategyExperiment = useCallback(async (experimentId) => {
     try {
@@ -296,6 +306,7 @@ export default function useStrategyLab({
       setSelectedStrategyRunId(result.runs?.[0]?.id || "");
       resetStrategyExperimentForm();
       await fetchStrategyExperiments();
+      window.dispatchEvent(new Event("quant:usage-change"));
       return result;
     } catch (err) {
       setStrategyLabError(err.message);
@@ -708,7 +719,7 @@ export default function useStrategyLab({
       const shouldSelectRun = options.selectRun !== false;
       const response = await fetch(`${API_BASE_URL}/api/strategy-experiments/${experimentId}/run`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
         body: JSON.stringify({
           symbol: strategyRunSymbol,
           symbols: strategyRunSymbol,
@@ -734,6 +745,7 @@ export default function useStrategyLab({
       setStrategyLabError(err.message);
       return null;
     } finally {
+      window.dispatchEvent(new Event("quant:usage-change"));
       setRunningStrategyExperimentId("");
     }
   }, [
@@ -778,7 +790,7 @@ export default function useStrategyLab({
       }, 500);
       const response = await fetch(`${API_BASE_URL}/api/strategy-experiments/${experimentId}/parameter-sweep`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
         body: JSON.stringify(parameterSweepConfig),
       });
       const result = await response.json().catch(() => null);
@@ -802,7 +814,7 @@ export default function useStrategyLab({
     try {
       const response = await fetch(`${API_BASE_URL}/api/strategy-experiments/${experimentId}/robustness`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
         body: JSON.stringify({
           symbol: strategyRunSymbol,
           symbols: strategyRunSymbol,
@@ -834,6 +846,7 @@ export default function useStrategyLab({
   ]);
 
   const fetchStrategyLeaderboard = useCallback(async () => {
+    if (!canAdvanced) return null;
     try {
       const result = await apiRequest(`${API_BASE_URL}/api/strategy-leaderboard`, {
         cacheTtl: 15_000,
@@ -846,7 +859,7 @@ export default function useStrategyLab({
       setStrategyLabError((current) => current || err.message);
       return null;
     }
-  }, []);
+  }, [canAdvanced]);
 
   const handleRunWalkForward = useCallback(async (experimentId, options = {}) => {
     setRunningWalkForwardExperimentId(experimentId);
@@ -854,7 +867,7 @@ export default function useStrategyLab({
     try {
       const response = await fetch(`${API_BASE_URL}/api/strategy-experiments/${experimentId}/walk-forward`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
         body: JSON.stringify({
           symbol: strategyRunSymbol,
           symbols: strategyRunSymbol,
@@ -917,7 +930,7 @@ export default function useStrategyLab({
     setRunningStressExperimentId(experimentId);
     setStrategyLabError("");
     try {
-      const response = await fetch(`${API_BASE_URL}/api/strategy-experiments/${experimentId}/stress-test`, {
+      const response = await fetch(`${API_BASE_URL}/api/strategy-experiments/${experimentId}/${canStress ? "stress-test" : "monte-carlo"}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(options),
@@ -936,7 +949,7 @@ export default function useStrategyLab({
     } finally {
       setRunningStressExperimentId("");
     }
-  }, [fetchStrategyExperiments, fetchStrategyLifecycleDashboard, fetchStrategyLeaderboard, fetchStrategyMemory]);
+  }, [canStress, fetchStrategyExperiments, fetchStrategyLifecycleDashboard, fetchStrategyLeaderboard, fetchStrategyMemory]);
 
   const handleRunPortfolioSimulation = useCallback(async (experimentIds, options = {}) => {
     setRunningPortfolioSimulation(true);
@@ -944,7 +957,7 @@ export default function useStrategyLab({
     try {
       const response = await fetch(`${API_BASE_URL}/api/strategy-portfolio-simulation`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
         body: JSON.stringify({
           experimentIds,
           allocationMode: options.allocationMode || "EQUAL",
@@ -969,7 +982,7 @@ export default function useStrategyLab({
     try {
       const response = await fetch(`${API_BASE_URL}/api/strategy-matrix-replay`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
         body: JSON.stringify({
           ...options,
           symbol: strategyRunSymbol,

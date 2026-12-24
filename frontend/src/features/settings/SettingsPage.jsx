@@ -1,3 +1,5 @@
+import { FeatureAccess } from "../subscriptions/FeatureAccess";
+import { useEntitlements } from "../subscriptions/entitlementContext";
 import { useEffect, useMemo, useRef, useState } from "react";
 import MemoryPersonalizationWorkspace from "./MemoryPersonalizationWorkspace";
 
@@ -65,7 +67,7 @@ function SettingsSelect({ onChange, options, value }) {
                 label: option,
               };
         return (
-          <option key={normalized.value} value={normalized.value}>
+          <option disabled={normalized.disabled} key={normalized.value} value={normalized.value}>
             {normalized.label}
           </option>
         );
@@ -330,13 +332,16 @@ export default function SettingsFeaturePage({
     value: horizon,
     label: HORIZON_SETTINGS[horizon].label,
   }));
+  const platform = useEntitlements();
+  const canAutomate = !platform || platform.capabilities?.features["trading.automation"].allowed;
   const executionModeOptions = useMemo(
     () =>
       Object.entries(EXECUTION_MODES).map(([value, label]) => ({
         value,
-        label,
+        label: value === "FULL_AUTOMATION" && !canAutomate ? `${label} · Pro` : label,
+        disabled: value === "FULL_AUTOMATION" && !canAutomate,
       })),
-    [EXECUTION_MODES]
+    [EXECUTION_MODES, canAutomate]
   );
   const universeModeOptions = [
     { value: "S_AND_P_500", label: "S&P 500" },
@@ -758,7 +763,7 @@ export default function SettingsFeaturePage({
           >
             <SectionHeader
               accent="engine"
-              description="The live scheduler that runs scans and automation."
+              description="Schedule scans and paper automation."
               eyebrow="Runtime control"
               icon="P"
               title="Engine"
@@ -776,7 +781,7 @@ export default function SettingsFeaturePage({
               <div className="st-engine-actions">
                 <button
                   className="st-btn primary"
-                  disabled={engineIsRunning || isEngineChanging}
+                  disabled={engineIsRunning || isEngineChanging || !canAutomate}
                   onClick={handleStartEngine}
                   type="button"
                 >
@@ -792,6 +797,7 @@ export default function SettingsFeaturePage({
                 </button>
               </div>
             </div>
+            {!canAutomate && <FeatureAccess feature="trading.automation" />}
             <p className="st-engine-note">
               <span className="st-inline-glyph">A</span>
               While running, the engine scans every {engineInterval} and follows the current execution mode:{" "}

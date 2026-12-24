@@ -1,4 +1,5 @@
 function formatMetric(value, suffix = "") {
+  if (value == null) return "Not measured";
   const number = Number(value);
   return Number.isFinite(number) ? `${number.toFixed(2)}${suffix}` : "Not measured";
 }
@@ -17,7 +18,7 @@ export default function WalkForwardPanel({
       <div className="alerts-panel-header">
         <div>
           <p className="eyebrow">Walk-forward</p>
-          <h2>Train → validate → test</h2>
+          <h2>Training, validation and unseen test windows</h2>
         </div>
         <button
           disabled={!selectedExperiment || running}
@@ -27,12 +28,18 @@ export default function WalkForwardPanel({
           {running ? "Running..." : "Run Walk-forward"}
         </button>
       </div>
+      <p className="alerts-empty">
+        {run?.summaryJson?.trainingMethod === "TRAIN_ONLY_PARAMETER_SELECTION"
+          ? "Parameters were selected using training data only, then frozen for validation and testing."
+          : "Fixed-strategy evaluation: no parameters are fitted automatically. Training and validation windows evaluate your supplied strategy."}
+      </p>
 
       {run ? (
         <>
           <div className="strategy-evidence-metrics">
             <article>
-              <span>OOS return</span>
+              <span>{run.summaryJson?.aggregationMethod === "COMPOUNDED_DISJOINT_TEST_WINDOWS"
+                ? "Compounded OOS return" : "Legacy OOS return — rerun to update"}</span>
               <strong>{formatMetric(run.oosReturn, "%")}</strong>
             </article>
             <article>
@@ -48,7 +55,7 @@ export default function WalkForwardPanel({
               <strong>{formatMetric(run.stabilityScore)}</strong>
             </article>
             <article>
-              <span>Out-of-regime</span>
+              <span>Return retention</span>
               <strong>
                 {run.summaryJson?.outOfRegimeStability?.pass === true
                   ? "Pass"
@@ -60,7 +67,8 @@ export default function WalkForwardPanel({
           </div>
           {run.summaryJson?.outOfRegimeStability && (
             <div className="strategy-validation-warning">
-              <strong>Out-of-regime check</strong>
+              <strong>{run.summaryJson.comparisonBasis === "ANNUALIZED_WINDOW_RETURNS"
+                ? "Annualized return retention across windows" : "Legacy return retention — rerun to update"}</strong>
               <p>
                 Train {formatMetric(run.summaryJson.outOfRegimeStability.trainReturn, "%")} ·
                 OOS {formatMetric(run.summaryJson.outOfRegimeStability.outOfRegimeReturn, "%")} ·

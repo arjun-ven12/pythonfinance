@@ -266,28 +266,14 @@ async function rotateRefreshToken(rawToken, context = {}) {
   const nextTokenId = cryptoRandomId();
   const expiresAt = new Date(Date.now() + REFRESH_TOKEN_TTL_SECONDS * 1000);
 
-  await prisma.run((db) =>
-    db.$transaction([
-      db.refreshToken.update({
-        where: { id: storedToken.id },
-        data: {
-          revokedAt: new Date(),
-          lastUsedAt: new Date(),
-          replacedByTokenId: nextTokenId,
-        },
-      }),
-      db.refreshToken.create({
-        data: {
-          id: nextTokenId,
-          userId: storedToken.userId,
-          tokenHash: nextTokenHash,
-          expiresAt,
-          ipAddress: context.ipAddress || null,
-          userAgent: context.userAgent || null,
-        },
-      }),
-    ])
-  );
+  await prisma.run((db) => db.$transaction(async tx => {
+    const claimed = await tx.refreshToken.updateMany({ where: { id: storedToken.id, revokedAt: null, expiresAt: { gt: new Date() } },
+      data: { revokedAt: new Date(), lastUsedAt: new Date(), replacedByTokenId: nextTokenId } });
+    if (claimed.count !== 1) throw createHttpError(401, "Refresh session was already rotated.");
+    await tx.refreshToken.create({ data: { id: nextTokenId, userId: storedToken.userId, tokenHash: nextTokenHash, expiresAt,
+      ipAddress: context.ipAddress || null, userAgent: context.userAgent || null } });
+    await tx.mobileDevice.updateMany({ where: { userId: storedToken.userId, sessionId: storedToken.id }, data: { sessionId: nextTokenId } });
+  }));
 
   return {
     accessToken: createAccessToken(storedToken.user),

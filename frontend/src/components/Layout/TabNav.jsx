@@ -8,13 +8,9 @@ function getTabLabel(tab) {
   return typeof tab === "string" ? tab : tab.label || tab.key;
 }
 
-function getTabIcon(tab) {
-  return typeof tab === "string" ? null : tab?.icon || null;
-}
-
 function NavButton({ active, collapsed, onClick, tab }) {
   const label = getTabLabel(tab);
-  const Icon = getTabIcon(tab);
+  const Icon = typeof tab === "string" ? null : tab.icon;
 
   return (
     <button

@@ -1,4 +1,6 @@
 function createStrategyLabController({
+  entitlements,
+  usage,
   buildExperimentBacktestConfig,
   buildStrategyComparisonMetrics,
   buildStrategyComparisonWinner,
@@ -85,9 +87,14 @@ function createStrategyLabController({
   return {
     async listExperiments(req, res) {
       try {
+        const query = req.query || {}; const compact = query.view === 'mobile';
+        const page = Math.max(1, Math.min(100000, parseInt(query.page, 10) || 1));
+        const pageSize = Math.max(1, Math.min(50, parseInt(query.pageSize, 10) || 20));
+        const ownerWhere = { userId: req.user.id, ...(query.experimentId ? { id: String(query.experimentId) } : {}) };
         const experiments = await prisma.run((db) =>
           db.strategyExperiment.findMany({
-            where: { userId: req.user.id },
+            where: ownerWhere,
+            ...(compact ? { take: pageSize, skip: (page - 1) * pageSize } : {}),
             orderBy: {
               updatedAt: "desc",
             },
@@ -96,9 +103,10 @@ function createStrategyLabController({
                 orderBy: {
                   createdAt: "desc",
                 },
-                take: 20,
+                take: compact ? 1 : 20,
                 include: {
                   trades: {
+                    ...(compact ? { take: 0 } : {}),
                     orderBy: {
                       exitDate: "desc",
                     },
@@ -117,7 +125,7 @@ function createStrategyLabController({
                 orderBy: {
                   createdAt: "desc",
                 },
-                take: 5,
+                take: compact ? 0 : 5,
                 include: {
                   results: {
                     orderBy: {
@@ -137,7 +145,7 @@ function createStrategyLabController({
                 orderBy: {
                   createdAt: "desc",
                 },
-                take: 3,
+                take: compact ? 1 : 3,
                 include: {
                   segments: {
                     orderBy: {
@@ -151,13 +159,14 @@ function createStrategyLabController({
                 orderBy: {
                   createdAt: "desc",
                 },
-                take: 3,
+                take: compact ? 1 : 3,
               },
             },
           })
         );
 
-        res.json({ experiments: hydrateExperiments(experiments) });
+        const total = compact ? await prisma.run(db => db.strategyExperiment.count({ where: ownerWhere })) : null;
+        res.json({ experiments: hydrateExperiments(experiments), ...(compact ? { pagination: { page, pageSize, total, totalPages: Math.ceil(total / pageSize) } } : {}) });
       } catch (error) {
         res.status(500).json({ error: error.message });
       }
@@ -309,6 +318,7 @@ function createStrategyLabController({
           readiness,
           writeActiveStrategyConfig,
         });
+        await require("../../mobile/mobilePush").queuePush(req.user.id, { id: `strategy:${activeVersion.id}:${Date.now()}`, category: "STRATEGY" }).catch(() => console.warn("Mobile strategy notification queue unavailable."));
         if (memoryIngestionService) {
           const { strategyRollbackEvent, strategyValidationEvent, strategyVersionEvent } = require("../../memory/services/memoryEvents");
           await memoryIngestionService.recordFromStrategy(strategyValidationEvent({ ...activeVersion, userId: req.user.id }, true, { strategyName: experiment.name, readinessScore: readiness.score }));
@@ -401,7 +411,7 @@ function createStrategyLabController({
 
     async createExperiment(req, res) {
       try {
-        const experiment = await prisma.run(async (db) => {
+        const create = async (db) => {
           const createData = buildStrategyExperimentCreateData(req.body || {});
           const encryptedData = strategyStorage.encryptExperimentForStorage({
             ...createData,
@@ -416,7 +426,10 @@ function createStrategyLabController({
           });
           await createStrategyVersion(db, req.user.id, created, "Initial strategy version");
           return hydrateExperiment(created);
-        });
+        };
+        const experiment = usage
+          ? await usage.createOwned(req.user.id, "strategy.studio", "savedStrategies", "strategyExperiment", create)
+          : await prisma.run(create);
 
         if (memoryIngestionService) {
           const { strategyCreatedEvent, strategyVersionEvent } = require("../../memory/services/memoryEvents");
@@ -427,7 +440,7 @@ function createStrategyLabController({
 
         res.status(201).json(experiment);
       } catch (error) {
-        res.status(400).json({ error: error.message });
+        res.status(error.statusCode || 400).json({ error: error.message, code: error.code, details: error.details });
       }
     },
 
@@ -574,6 +587,7 @@ function createStrategyLabController({
         res.status(400).json({
           error: error.message,
           details: error.details,
+          code: error.code,
         });
       }
     },
@@ -585,6 +599,7 @@ function createStrategyLabController({
         res.status(error.statusCode || 400).json({
           error: error.message,
           details: error.details,
+          code: error.code,
         });
       }
     },
@@ -608,6 +623,7 @@ function createStrategyLabController({
         res.status(error.statusCode || 400).json({
           error: error.message,
           details: error.details,
+          code: error.code,
         });
       }
     },
@@ -631,6 +647,7 @@ function createStrategyLabController({
         res.status(error.statusCode || 400).json({
           error: error.message,
           details: error.details,
+          code: error.code,
         });
       }
     },
@@ -655,6 +672,7 @@ function createStrategyLabController({
         res.status(error.statusCode || 400).json({
           error: error.message,
           details: error.details,
+          code: error.code,
         });
       }
     },
@@ -695,6 +713,7 @@ function createStrategyLabController({
         res.status(error.statusCode || 400).json({
           error: error.message,
           details: error.details,
+          code: error.code,
         });
       }
     },
@@ -844,6 +863,7 @@ function createStrategyLabController({
         res.status(error.statusCode || 400).json({
           error: error.message,
           details: error.details,
+          code: error.code,
         });
       }
     },
@@ -881,6 +901,7 @@ function createStrategyLabController({
         res.status(error.statusCode || 400).json({
           error: error.message,
           details: error.details,
+          code: error.code,
         });
       }
     },
@@ -918,6 +939,7 @@ function createStrategyLabController({
         res.status(error.statusCode || 400).json({
           error: error.message,
           details: error.details,
+          code: error.code,
         });
       }
     },
@@ -956,6 +978,7 @@ function createStrategyLabController({
         res.status(error.statusCode || 400).json({
           error: error.message,
           details: error.details,
+          code: error.code,
         });
       }
     },
@@ -1009,6 +1032,7 @@ function createStrategyLabController({
         res.status(error.statusCode || 400).json({
           error: error.message,
           details: error.details,
+          code: error.code,
         });
       }
     },
@@ -1044,6 +1068,7 @@ function createStrategyLabController({
             : {}),
         });
         const config = buildExperimentBacktestConfig(experiment, resolvedBody);
+        if (config.symbols?.length > 1) await entitlements?.assert(req.user.id, "backtest.advanced");
         const backtestOutput = await runBacktestLabConfigForSymbols(config);
         const run = await prisma.run((db) =>
           db.strategyRun.create({
@@ -1069,6 +1094,7 @@ function createStrategyLabController({
         res.status(400).json({
           error: error.message,
           details: error.details,
+          code: error.code,
         });
       }
     },
@@ -1170,6 +1196,7 @@ function createStrategyLabController({
         res.status(400).json({
           error: error.message,
           details: error.details,
+          code: error.code,
         });
       }
     },
@@ -1273,6 +1300,7 @@ function createStrategyLabController({
         res.status(error.statusCode || 400).json({
           error: error.message,
           details: error.details,
+          code: error.code,
         });
       }
     },
@@ -1287,16 +1315,19 @@ function createStrategyLabController({
         res.status(error.statusCode || 400).json({
           error: error.message,
           details: error.details,
+          code: error.code,
         });
       }
     },
 
     async runStressTest(req, res) {
       try {
+        const basic = req.route.path.endsWith("/monte-carlo");
         const result = await runMonteCarloStress({
           userId: req.user.id,
           experimentId: req.params.id,
-          body: req.body || {},
+          basic,
+          body: basic ? { simulationCount: req.body?.simulationCount } : req.body || {},
         });
         if (memoryIngestionService && result.stressResult) {
           const experiment = await prisma.run((db) => db.strategyExperiment.findFirst({ where: { id: req.params.id, userId: req.user.id }, select: { name: true } }));
@@ -1307,6 +1338,7 @@ function createStrategyLabController({
         res.status(error.statusCode || 400).json({
           error: error.message,
           details: error.details,
+          code: error.code,
         });
       }
     },
@@ -1352,6 +1384,7 @@ function createStrategyLabController({
         res.status(error.statusCode || 400).json({
           error: error.message,
           details: error.details,
+          code: error.code,
         });
       }
     },
@@ -1369,6 +1402,7 @@ function createStrategyLabController({
         res.status(error.statusCode || 400).json({
           error: error.message,
           details: error.details,
+          code: error.code,
         });
       }
     },
@@ -1401,6 +1435,7 @@ function createStrategyLabController({
         res.status(error.statusCode || 500).json({
           error: error.message,
           details: error.details,
+          code: error.code,
         });
       }
     },
@@ -1418,6 +1453,7 @@ function createStrategyLabController({
         res.status(error.statusCode || 400).json({
           error: error.message,
           details: error.details,
+          code: error.code,
         });
       }
     },
@@ -1572,6 +1608,7 @@ function createStrategyLabController({
         res.status(error.statusCode || 400).json({
           error: error.message,
           details: error.details,
+          code: error.code,
         });
       }
     },
@@ -1585,9 +1622,11 @@ function createStrategyLabController({
             req.body?.strategyA || req.body || {}
           )
         );
+        if (compareMode || strategyA.symbols?.length > 1) await entitlements?.assert(req.user.id, "backtest.advanced");
         const runs = [await runBacktestLabConfigForSymbols(strategyA)];
 
         if (compareMode) {
+          await entitlements?.assert(req.user.id, "backtest.advanced");
           const strategyB = sanitizeBacktestConfig({
             ...strategyA,
             ...(await resolveBacktestUniversePayload(
@@ -1604,9 +1643,10 @@ function createStrategyLabController({
           runs,
         });
       } catch (error) {
-        res.status(400).json({
+        res.status(error.statusCode || 400).json({
           error: error.message,
           details: error.details,
+          code: error.code,
         });
       }
     },

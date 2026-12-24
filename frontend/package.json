@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "lint": "eslint .",
-    "test": "vitest run --environment jsdom",
+    "test": "vitest run --environment jsdom --maxWorkers=4",
     "preview": "vite preview",
     "css:audit": "node scripts/analyzeCss.js",
     "lint:css": "node scripts/analyzeCss.js --strict"

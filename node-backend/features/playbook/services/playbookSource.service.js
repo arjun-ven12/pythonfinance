@@ -14,28 +14,15 @@ function createPlaybookSourceService({
   storedScanWithOpportunitiesSelect,
 }) {
   async function getApprovalRequestsForPlaybook(userId) {
-    try {
-      return await listApprovalRequests(userId);
-    } catch (_error) {
-      return [];
-    }
+    return listApprovalRequests(userId);
   }
 
   async function getSignalChangesForPlaybook(userId) {
-    try {
-      const scans = await prisma.run((db) => db.scan.findMany({
-        where: { userId },
-        orderBy: {
-          generatedAt: "desc",
-        },
-        take: 100,
-        select: storedScanWithOpportunitiesSelect,
-      }));
-
-      return computeSignalChanges(scans).slice(0, 200);
-    } catch (_error) {
-      return [];
-    }
+    const scans = await prisma.run((db) => db.scan.findMany({
+      where: { userId }, orderBy: { generatedAt: "desc" }, take: 100,
+      select: storedScanWithOpportunitiesSelect,
+    }));
+    return computeSignalChanges(scans).slice(0, 200);
   }
 
   async function getPlaybookSourceData(userId) {

@@ -20,6 +20,7 @@ function toPositiveNumber(value, fallback) {
 
 function createMarketDataService({
   appendOutput,
+  allowBroker = async () => true,
   brokerAdapterRegistry,
   getPythonPath,
   parseJsonOutput,
@@ -106,7 +107,7 @@ function createMarketDataService({
     timeframe = null,
     userId,
   }) {
-    const selectedProvider = await brokerAdapterRegistry.getProvider(userId);
+    const selectedProvider = await allowBroker(userId) ? await brokerAdapterRegistry.getProvider(userId) : "INTERNAL_PAPER";
     const providers = getProviderOrder(selectedProvider);
     const warnings = [];
     const ttlMs =
@@ -221,16 +222,17 @@ function createMarketDataService({
   }
 
   async function getProviderHealth(userId) {
-    const selectedProvider = await brokerAdapterRegistry.getProvider(userId);
+    const brokerAllowed = await allowBroker(userId);
+    const selectedProvider = brokerAllowed ? await brokerAdapterRegistry.getProvider(userId) : "INTERNAL_PAPER";
     const [moomoo, yahoo, scanner] = await Promise.all([
-      moomooProvider.getProviderHealth(userId),
+      brokerAllowed ? moomooProvider.getProviderHealth(userId) : null,
       yahooProvider.getProviderHealth(userId),
       scannerProvider.getProviderHealth(userId),
     ]);
 
     return {
       selectedProvider,
-      providers: [moomoo, yahoo, scanner],
+      providers: [moomoo, yahoo, scanner].filter(Boolean),
       cache: {
         memoryEntries: memory.size(),
         redisEnabled: Boolean(redis.enabled),

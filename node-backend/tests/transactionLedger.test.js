@@ -76,6 +76,7 @@ test("selling creates a positive cash fill and negative position delta", async (
   const transaction = createLedgerTransaction();
   await ledgerRepository.appendEvents(transaction, "user-a", [
     { eventType: "CASH_DEPOSIT", cashDelta: 2000 },
+    { eventType: "BUY_FILL", symbol: "AAPL", quantity: 4, price: 100, positionDelta: 4, cashDelta: -400 },
   ]);
   await appendPaperExecution(transaction, "user-a", {
     trade: {
@@ -92,10 +93,10 @@ test("selling creates a positive cash fill and negative position delta", async (
 
   assert.deepEqual(
     transaction.rows.map((row) => row.eventType),
-    ["CASH_DEPOSIT", "ORDER_CREATED", "ORDER_EXECUTED", "SELL_FILL"]
+    ["CASH_DEPOSIT", "BUY_FILL", "ORDER_CREATED", "ORDER_EXECUTED", "SELL_FILL"]
   );
-  assert.equal(Number(transaction.rows[3].cashDelta), 480);
-  assert.equal(Number(transaction.rows[3].positionDelta), -4);
+  assert.equal(Number(transaction.rows[4].cashDelta), 480);
+  assert.equal(Number(transaction.rows[4].positionDelta), -4);
 });
 
 test("cash cannot become negative unless explicitly enabled", async () => {

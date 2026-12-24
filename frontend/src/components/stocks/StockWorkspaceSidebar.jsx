@@ -11,15 +11,6 @@ function formatMoney(value, currency = "USD") {
   }).format(numeric);
 }
 
-function formatCompactNumber(value) {
-  const numeric = Number(value);
-  if (!Number.isFinite(numeric)) return "-";
-  return new Intl.NumberFormat(undefined, {
-    notation: "compact",
-    maximumFractionDigits: 1,
-  }).format(numeric);
-}
-
 function executionTimelineFor(order, fills = []) {
   return [
     { label: "Created", timestamp: order?.createdAt || null },
@@ -84,7 +75,6 @@ export function WorkspaceEmptyState({ symbol, onSecondaryAction, secondaryAction
 }
 
 export default function StockWorkspaceSidebar({
-  emptySymbol = "",
   footerNote,
   headerEyebrow = "Live Trading Workspace",
   liveQuote,

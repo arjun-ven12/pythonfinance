@@ -10,7 +10,7 @@
     "db:backfill-memory-embeddings": "node scripts/backfill-memory-embeddings.js",
     "db:seed": "prisma db seed",
     "prestart": "prisma generate",
-    "test": "node --test",
+    "test": "node --require ./scripts/unit-env.cjs --test --test-concurrency=4",
     "start": "node server.js"
   },
   "keywords": [],

@@ -74,7 +74,7 @@ export default function DashboardMarketHistoryChart({ symbol }) {
   const [timeframe, setTimeframe] = useState("1h");
   const { payload: historyPayload, error: historyError } = useHistoricalBars(symbol, timeframe);
   const { payload: quotePayload, error: quoteError } = useLiveQuote(symbol);
-  const historyPoints = Array.isArray(historyPayload?.points) ? historyPayload.points : [];
+  const historyPoints = useMemo(() => Array.isArray(historyPayload?.points) ? historyPayload.points : [], [historyPayload]);
   const isLoading = Boolean(symbol) && !historyError && historyPoints.length === 0;
   const errorMessage = historyError || "";
 

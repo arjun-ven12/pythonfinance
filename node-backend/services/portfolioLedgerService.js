@@ -5,6 +5,7 @@ const { requireUserId } = require("../repositories/ownership");
 const DEFAULT_STARTING_CASH = 100000;
 const EPSILON = 0.000001;
 let memoryIngestionService = null;
+const portfolioReadCache = new Map();
 
 function setMemoryIngestionService(service) {
   memoryIngestionService = service || null;
@@ -343,6 +344,11 @@ function reconstructPortfolio(events) {
       }
 
       if (positionDelta > 0) {
+        position.entry_execution_id = event.executionId || position.entry_execution_id;
+        if (Number(event.metadata?.trailingDistance) > 0) position.trailing_distance = Number(event.metadata.trailingDistance);
+        if (Number(event.metadata?.stopLoss) > 0) position.stop_loss = Number(event.metadata.stopLoss);
+        if (Number(event.metadata?.takeProfit) > 0) position.take_profit = Number(event.metadata.takeProfit);
+        if (event.metadata?.strategyVersionId) position.strategyVersionId = event.metadata.strategyVersionId;
         const existingCost = Math.max(oldQuantity, 0) * position.avg_price;
         const addedCost = positionDelta * price;
         position.avg_price =
@@ -352,6 +358,7 @@ function reconstructPortfolio(events) {
       }
 
       position.quantity = newQuantity;
+      position.high_water_price = Math.max(Number(position.high_water_price || price), price);
       position.last_price =
         toNumber(event.metadata?.lastPrice, 0) || price || position.last_price;
 
@@ -364,6 +371,7 @@ function reconstructPortfolio(events) {
       const position = getPosition(symbol);
       if (Math.abs(position.quantity) > EPSILON) {
         position.last_price = price || toNumber(event.metadata?.lastPrice);
+        position.high_water_price = Math.max(Number(position.high_water_price || position.last_price), position.last_price);
         positions.set(symbol, position);
       }
     }
@@ -580,9 +588,16 @@ async function appendPaperExecution(
   const side = String(trade.side || "BUY").toUpperCase();
   const direction = side === "SELL" ? -1 : 1;
   const notional = quantity * price;
+  // Serialize affordability checks with the append, not only the hash update.
+  await ledgerRepository.lockUserChain(transaction, userId);
   const currentState = reconstructPortfolio(
     await ledgerRepository.listEvents(transaction, userId)
   );
+  if (side === "SELL" && quantity > toNumber(currentState.positions?.[String(trade.symbol).toUpperCase()]?.quantity)) {
+    const error = new Error("Cannot sell more shares than currently held.");
+    error.statusCode = 409;
+    throw error;
+  }
   let negativeCashEnabled = allowNegativeCash === true;
   if (
     allowNegativeCash === null &&
@@ -662,6 +677,10 @@ async function appendPaperExecution(
       approvalId,
       metadata: {
         side,
+        stopLoss: trade.stop_loss ?? null,
+        trailingDistance: trade.trailing_distance ?? null,
+        takeProfit: trade.take_profit ?? null,
+        strategyVersionId: trade.strategyVersionId ?? null,
         orderType: trade.order_type || trade.orderType || "MARKET",
         slippageBps: toNumber(trade.slippage_bps ?? trade.slippageBps),
       },
@@ -726,7 +745,7 @@ async function reconcilePortfolio(transaction, userId, cachedState) {
   const events = await ledgerRepository.listEvents(transaction, userId);
   const ledgerState = reconstructPortfolio(events);
   const comparison = comparePortfolio(ledgerState, cachedState);
-  const integrity = await ledgerRepository.verifyHashChain(transaction, userId);
+  const integrity = await ledgerRepository.verifyHashChain(transaction, userId, events);
   const status = integrity.valid ? comparison.status : "HASH_CORRUPTED";
   const reconciliation = await transaction.portfolioReconciliation.create({
     data: {
@@ -750,16 +769,19 @@ async function reconcilePortfolio(transaction, userId, cachedState) {
 
 async function getPortfolioForUser(userId) {
   const ownerId = requireUserId(userId);
-  return prisma.run((db) =>
-    db.$transaction(async (transaction) => {
-      const cached = await transaction.portfolioState.findFirst({
-        where: { userId: ownerId },
-        orderBy: { updatedAt: "desc" },
-      });
-      await ensureLedgerInitialized(transaction, ownerId, cached?.stateJson);
-      return reconcilePortfolio(transaction, ownerId, cached?.stateJson);
-    })
-  );
+  // A short, bounded read cache is invalidated by the authoritative ledger hash.
+  // Explicit integrity/recompute endpoints always bypass this cache.
+  const latest = await prisma.run((db) => db.transactionLedger.findFirst({ where: { userId: ownerId }, orderBy: [{ occurredAt: "desc" }, { id: "desc" }], select: { eventHash: true } }));
+  const cachedRead = portfolioReadCache.get(ownerId);
+  if (cachedRead && cachedRead.hash === latest?.eventHash && Date.now() - cachedRead.at < 60_000) return JSON.parse(JSON.stringify(cachedRead.result));
+  const result = await prisma.run((db) => db.$transaction(async (transaction) => {
+    const cached = await transaction.portfolioState.findFirst({ where: { userId: ownerId }, orderBy: { updatedAt: "desc" } });
+    await ensureLedgerInitialized(transaction, ownerId, cached?.stateJson);
+    return reconcilePortfolio(transaction, ownerId, cached?.stateJson);
+  }));
+  portfolioReadCache.set(ownerId, { at: Date.now(), hash: latest?.eventHash, result });
+  while (portfolioReadCache.size > 128) portfolioReadCache.delete(portfolioReadCache.keys().next().value);
+  return JSON.parse(JSON.stringify(result));
 }
 
 async function rebuildPortfolioFromLedger(userId) {

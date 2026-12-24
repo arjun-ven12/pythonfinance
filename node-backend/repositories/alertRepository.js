@@ -293,14 +293,13 @@ function listRules(userId) {
   );
 }
 
-function createRule(userId, input = {}) {
+function createRule(userId, input = {}, usage = null) {
   const ownerId = requireUserId(userId);
   const name = String(input.name || "").trim();
   if (!name) {
     throw new Error("Alert rule name is required.");
   }
-  return prisma.run((db) =>
-    db.alertRule.create({
+  const create = (db) => db.alertRule.create({
       data: {
         userId: ownerId,
         name,
@@ -314,8 +313,14 @@ function createRule(userId, input = {}) {
         conditions: input.conditions || {},
         actions: input.actions || { notifyTelegram: true },
       },
-    })
-  );
+    });
+  return usage ? usage.createOwned(ownerId, "trading.monitoring", "customAlerts", "alertRule", create) : prisma.run(create);
+}
+
+async function deleteRule(userId, id) {
+  const ownerId = requireUserId(userId);
+  const { count } = await prisma.run((db) => db.alertRule.deleteMany({ where: { id, userId: ownerId } }));
+  return count === 1;
 }
 
 async function getHealth(userId) {
@@ -366,6 +371,7 @@ module.exports = {
   action,
   buildDedupeKey,
   createRule,
+  deleteRule,
   getHealth,
   getMutedCategories,
   list,

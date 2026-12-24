@@ -20,6 +20,7 @@ const ROUTES = {
   "/validation": lazy(() => import("../../pages/ValidationPage")),
   "/playbook": lazy(() => import("../../pages/PlaybookPage")),
   "/alerts": lazy(() => import("../../pages/AlertsPage")),
+  "/subscription": lazy(() => import("../../pages/SubscriptionPage")),
   "/settings": lazy(() => import("../../pages/SettingsPage")),
   "/admin": lazy(() => import("../../pages/AdminDashboardPage")),
   "/broker": lazy(() => import("../../pages/BrokerPage")),

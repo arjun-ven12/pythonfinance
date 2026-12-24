@@ -1,5 +1,7 @@
 const path = require("node:path");
-const { spawn } = require("node:child_process");
+const { spawn } = require("../../../../services/managedProcess");
+const crypto = require("node:crypto");
+const { consumePermit } = require("../../../execution/services/liveAuthorization");
 const {
   createBrokerAccountSummary,
   createBrokerCapabilityMatrix,
@@ -210,12 +212,13 @@ function parseJsonOutput(stdout) {
 
 function mapOrderStatus(value) {
   const status = String(value || "").trim().toUpperCase();
+  if (status.includes("FAIL") || status.includes("REJECT") || status === "DISABLED") return "REJECTED";
   if (status.includes("FILLED_ALL") || status === "FILLED") return "FILLED";
   if (status.includes("FILLED_PART")) return "PARTIALLY_FILLED";
   if (status.includes("CANCEL")) return "CANCELLED";
   if (status.includes("EXPIRE")) return "EXPIRED";
+  if (status.includes("WAITING") || status === "SUBMITTING") return "SUBMITTING";
   if (status.includes("SUBMIT")) return "SUBMITTED";
-  if (status.includes("FAIL") || status.includes("REJECT")) return "REJECTED";
   return "UNKNOWN";
 }
 
@@ -323,6 +326,7 @@ function getDefaultPythonPath() {
 }
 
 function createMoomooAdapter({
+  allowLiveDispatch = () => process.env.LIVE_TRADING_ENABLED === "true",
   buildConfig = buildMoomooConfig,
   now = () => new Date(),
   bridgeRunner = null,
@@ -333,7 +337,8 @@ function createMoomooAdapter({
   const pythonEngineDir = path.join(repoRoot, "python-engine");
   const bridgePath = path.join(pythonEngineDir, "moomoo_broker_bridge.py");
 
-  async function runBridge(command, config, payload = {}) {
+  const liveDispatchKey = crypto.randomBytes(32).toString("hex");
+  async function runBridge(command, config, payload = {}, liveDispatch = false) {
     if (bridgeRunner) {
       return bridgeRunner(command, config, payload);
     }
@@ -343,6 +348,8 @@ function createMoomooAdapter({
       const child = spawnProcess(pythonPath, [bridgePath, "--command", command], {
         cwd: pythonEngineDir,
         stdio: ["pipe", "pipe", "pipe"],
+        timeoutMs: config.requestTimeoutMs,
+        ...(liveDispatch ? { env: { ...process.env, QUANT_LIVE_DISPATCH_KEY: liveDispatchKey } } : {}),
       });
 
       let stdout = "";
@@ -917,6 +924,9 @@ function createMoomooAdapter({
   }
 
   async function placeOrder(_userId, order = {}, input = {}) {
+    if (String(order.side).toUpperCase() === "BUY") {
+      throw createOperationError("MOOMOO entry submission is blocked: this adapter cannot attach linked protective exits. Use internal paper or IBKR native protection.", {}, 409);
+    }
     const config = buildConfig(input);
     if (config.defaultTrdEnv === "REAL") {
       throw createOperationError(
@@ -1047,16 +1057,58 @@ function createMoomooAdapter({
         feeQuery: { supported: false, mode: "UNSUPPORTED" },
       },
       notes: [
+        "New entries are blocked because linked native protection is unavailable. Existing positions can still be closed.",
         paperMode
           ? "MOOMOO is configured for SIMULATE mode through the official Python SDK bridge."
-          : "MOOMOO is configured for REAL mode, but live execution remains disabled in the app.",
+          : "Legacy broker controls are read-only for REAL accounts. Separately authorized live execution uses the execution operator console.",
         "OpenD API port connectivity uses the maintained TCP SDK path through Python, not the JavaScript websocket transport.",
       ],
     });
   }
 
+  async function getLiveSnapshot(_userId, input) {
+    const config = buildConfig({ ...input, tradeEnv: "REAL" });
+    config.requestTimeoutMs = Math.min(Number(config.requestTimeoutMs), 15000);
+    try { return (await runBridge("live_snapshot", config, { currency: input.currency })).snapshot; }
+    catch { throw createOperationError("Live OpenD account snapshot/unlock could not be verified.", {}, 503); }
+  }
+  async function getLiveQuote(_userId, symbol, input) {
+    const config = buildConfig({ ...input, tradeEnv: "REAL" });
+    config.requestTimeoutMs = Math.min(Number(config.requestTimeoutMs), 15000);
+    const security = symbolToBridgeSymbol(symbol, config.market);
+    return (await runBridge("live_quote", config, { symbol: security.symbol, market: security.market })).quote;
+  }
+  async function dispatchLive(_userId, action, order, input, permit) {
+    const config = buildConfig({ ...input, tradeEnv: "REAL" });
+    config.requestTimeoutMs = Math.min(Number(config.requestTimeoutMs), 15000);
+    const claims = consumePermit(permit, { accountId: String(config.defaultAccId), action });
+    if (claims.intentId !== order.clientOrderId) throw createOperationError("Dispatch intent mismatch.", {}, 403);
+    if (!allowLiveDispatch()) throw createOperationError("Deployment live trading is disabled.", {}, 403);
+    const security = symbolToBridgeSymbol(order.symbol, config.market);
+    const request = { accountId: String(config.defaultAccId), tradeEnv: "REAL", market: security.market,
+      symbol: security.symbol, side: order.side, quantity: order.quantity, orderType: order.orderType,
+      limitPrice: order.limitPrice ?? 0, stopPrice: order.stopPrice ?? null, timeInForce: order.timeInForce || "DAY",
+      clientOrderId: order.clientOrderId, brokerOrderId: order.brokerOrderId ?? null, dispatchDeadlineMs: order.dispatchDeadlineMs ?? null };
+    const deadline = order.dispatchDeadlineMs;
+    if (action === "place_order" && (order.side === "BUY" || order.orderType === "MARKET") && (!Number.isFinite(deadline) || deadline <= Date.now())) {
+      const error = createOperationError("Dispatch validation expired.", {}, 409); error.definitelyUnsent = true; throw error;
+    }
+    const message = JSON.stringify({ operation: action, expiresAt: Math.min(Date.now() / 1000 + 30, deadline == null ? Infinity : deadline / 1000), request });
+    const liveAuthorization = { message, signature: crypto.createHmac("sha256", liveDispatchKey).update(message).digest("hex") };
+    let result;
+    try { result = await runBridge(action, config, { ...request, liveAuthorization }, true); }
+    catch (error) {
+      if (error.details?.bridge?.liveDispatchNotSent === true) {
+        const unsent = createOperationError("Broker dispatch validation expired or session closed before submission.", {}, 409);
+        unsent.definitelyUnsent = true; throw unsent;
+      }
+      throw createOperationError("Moomoo live mutation is unconfirmed; reconcile by client order ID before retrying.", { command: action, clientOrderId: order.clientOrderId }, 504); }
+    return { order: normalizeOrderBridgePayload(result.order, order.symbol) };
+  }
+
   return {
     provider: "MOOMOO",
+    getLiveSnapshot, getLiveQuote, dispatchLive,
     testConnection,
     getHealth,
     getAccountSummary,

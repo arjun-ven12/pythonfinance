@@ -54,7 +54,7 @@ function createController(overrides = {}) {
     proposedTradeToOrder: () => null,
     runPaperOrder: async () => ({ filled: true, trade: { symbol: "AAPL" } }),
     runPreTradeAnalysis: async () => ({
-      allow_trade: true,
+      allow_trade: true, recommendation: "EXECUTE",
       safety_violations: [],
       upcoming_events: [],
       news_reasoning: {},
@@ -73,7 +73,7 @@ test("approval paper execution runs pre-trade analysis in simulation mode", asyn
     runPreTradeAnalysis: async (_userId, payload) => {
       receivedPayload = payload;
       return {
-        allow_trade: true,
+        allow_trade: true, recommendation: "EXECUTE",
         safety_violations: [],
         upcoming_events: [],
         news_reasoning: {},

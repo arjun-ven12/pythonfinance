@@ -143,6 +143,7 @@ function createOpenAIClient({
     assertCircuitAllowsRequest();
 
     const effectiveModel = buildModelConfig(modelConfig);
+    const retryLimit = Number.isInteger(modelConfig?.maxRetries) ? Math.max(0, Math.min(maxRetries, modelConfig.maxRetries)) : maxRetries;
 
     const payload = {
       model: effectiveModel.model,
@@ -167,7 +168,7 @@ function createOpenAIClient({
     let lastError = null;
     const requestStartedAt = now();
 
-    for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+    for (let attempt = 0; attempt <= retryLimit; attempt += 1) {
       const abortController = new AbortController();
       const timeoutHandle = setTimeout(
         () => abortController.abort(),
@@ -191,7 +192,7 @@ function createOpenAIClient({
         if (!response.ok) {
           const error = normalizeOpenAiError(responsePayload, response.status || 502);
           const retryAfterMs = parseRetryAfter(response.headers?.get?.("retry-after"));
-          if (attempt < maxRetries && RETRYABLE_STATUS_CODES.has(error.statusCode)) {
+          if (attempt < retryLimit && RETRYABLE_STATUS_CODES.has(error.statusCode)) {
             lastError = error;
             await sleep(retryAfterMs ?? 250 * 2 ** attempt);
             continue;
@@ -249,7 +250,7 @@ function createOpenAIClient({
             `OpenAI request timed out after ${effectiveModel.timeoutMs}ms.`,
             504
           );
-          if (attempt < maxRetries) {
+          if (attempt < retryLimit) {
             lastError = timeoutError;
             await sleep(250 * 2 ** attempt);
             continue;
@@ -260,7 +261,7 @@ function createOpenAIClient({
           throw timeoutError;
         }
 
-        if (attempt < maxRetries && RETRYABLE_STATUS_CODES.has(error?.statusCode)) {
+        if (attempt < retryLimit && RETRYABLE_STATUS_CODES.has(error?.statusCode)) {
           lastError = error;
           await sleep(250 * 2 ** attempt);
           continue;
@@ -279,6 +280,20 @@ function createOpenAIClient({
   return {
     isConfigured() {
       return Boolean(apiKey);
+    },
+
+    async countInputTokens({ instructions, input, modelConfig = {} }) {
+      if (!apiKey) throw createProviderError("OPENAI_API_KEY is not configured.", 503);
+      const response = await fetchImpl(`${OPENAI_RESPONSES_URL}/input_tokens`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+        signal: AbortSignal.timeout(10_000),
+        body: JSON.stringify({ model: buildModelConfig(modelConfig).model, instructions, input: buildInputPayload(input) }),
+      });
+      if (!response.ok) throw createProviderError("Input token counting is unavailable; AI dispatch blocked.", 503);
+      const result = await response.json();
+      if (!Number.isInteger(result.input_tokens) || result.input_tokens < 0) throw createProviderError("Invalid input token count.", 502);
+      return result.input_tokens;
     },
 
     async requestStructuredOutput(args) {

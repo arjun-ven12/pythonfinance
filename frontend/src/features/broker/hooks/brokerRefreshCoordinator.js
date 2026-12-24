@@ -22,7 +22,7 @@ function emitChannel(channel, payload = {}) {
         channel,
         ...payload,
       });
-    } catch (_error) {
+    } catch {
       // Listener failures should not break shared refresh fanout.
     }
   });

@@ -1,6 +1,5 @@
-const {
-  computeOutOfRegimeStability,
-} = require("./strategyConditioningService");
+const { summarizeTestWindows } = require("./walkForwardMetrics");
+const { compareWindowReturns } = require("./walkForwardComparison");
 
 function createWalkForwardService({
   appendOutput,
@@ -96,10 +95,15 @@ function createWalkForwardService({
       risk_per_trade: config.riskPerTrade,
       strategy_config: config.strategyConfig,
       horizon_profile: config.horizonProfile,
+      parameterCandidates: body.parameterCandidates,
+      testWindowDays: body.testWindowDays,
     };
     let result;
 
     if (body.useNodeBacktest === true) {
+      if (body.parameterCandidates?.length) throw new Error("Parameter selection requires the Python walk-forward engine.");
+      const dates = [windows.trainStart, windows.trainEnd, windows.validateStart, windows.validateEnd, windows.testStart, windows.testEnd].map((value) => Date.parse(value));
+      if (dates.some((value) => !Number.isFinite(value)) || dates.some((value, index) => index && (index % 2 ? value < dates[index - 1] : value <= dates[index - 1]))) throw new Error("Walk-forward dates must be ordered and non-overlapping.");
       const segments = [];
       const segmentWindows = [
         { phase: "TRAIN", startDate: windows.trainStart, endDate: windows.trainEnd },
@@ -199,6 +203,7 @@ function createWalkForwardService({
 }
 
 function toNullableNumber(value) {
+  if (value == null) return null;
   const number = Number(value);
   return Number.isFinite(number) ? number : null;
 }
@@ -211,12 +216,15 @@ function buildWalkForwardSummary({ mode, segments }) {
     return values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : 0;
   };
   const isReturn = average(trainValidate, "returnPct");
-  const oosReturn = average(test, "returnPct");
-  const oosDrawdown = average(test, "maxDrawdown");
-  const returnDecay = isReturn - oosReturn;
-  const stabilityScore = Math.max(0, Math.min(100, 85 - Math.abs(returnDecay) - Math.max(0, Math.abs(oosDrawdown) - 15)));
+  const path = summarizeTestWindows(segments);
+  const oosReturn = path.oosReturn;
+  const oosDrawdown = path.oosDrawdown;
+  const meanOosWindowReturn = average(test, "returnPct");
+  const comparison = compareWindowReturns(segments);
+  const returnDecay = comparison.returnDecay;
+  const sufficient = comparison.comparisonAvailable && path.completeEquityCurves && test.some((item) => Number(item.tradeCount) > 0);
+  const stabilityScore = !sufficient ? 0 : Math.max(0, Math.min(100, 85 - Math.abs(returnDecay) - Math.max(0, Math.abs(oosDrawdown) - 15)));
 
-  const outOfRegimeStability = computeOutOfRegimeStability({ segments });
 
   return {
     mode,
@@ -224,13 +232,16 @@ function buildWalkForwardSummary({ mode, segments }) {
     summary: {
       isReturn,
       oosReturn,
-      oosSharpe: average(test, "sharpe"),
+      ...path,
+      meanOosWindowReturn,
+      meanOosWindowSharpe: average(test, "sharpe"),
+      trainingMethod: "FIXED_STRATEGY_EVALUATION",
+      limitations: ["No parameters were fitted. Positions close at each window boundary."],
       oosDrawdown,
-      overfitRatio: oosReturn ? Math.abs(isReturn / oosReturn) : null,
+      ...comparison,
       returnDecay,
       stabilityScore,
-      rating: stabilityScore >= 75 ? "Stable" : stabilityScore >= 55 ? "Moderate" : "Fragile",
-      outOfRegimeStability,
+      rating: !sufficient ? "Insufficient evidence" : stabilityScore >= 75 ? "Stable" : stabilityScore >= 55 ? "Moderate" : "Fragile",
     },
   };
 }

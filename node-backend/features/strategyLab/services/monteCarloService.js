@@ -1,6 +1,17 @@
-function createMonteCarloService({ prisma }) {
+const { accessError } = require("../../subscriptions/entitlements");
+
+function createMonteCarloService({ prisma, entitlements }) {
+  function numberOption(value, fallback, name, min, max, integer = false) {
+    const parsed = value == null ? fallback : Number(value);
+    if (typeof value === "boolean" || value === "" || !Number.isFinite(parsed) || parsed < min || parsed > max || (integer && !Number.isInteger(parsed))) {
+      const error = new Error(`${name} must be ${integer ? "an integer" : "a number"} between ${min} and ${max}.`);
+      error.statusCode = 400;
+      throw error;
+    }
+    return parsed;
+  }
   function createRandom(seed) {
-    let state = seed || 42;
+    let state = seed ?? 42;
     return () => {
       state = (state * 1664525 + 1013904223) % 4294967296;
       return state / 4294967296;
@@ -17,16 +28,22 @@ function createMonteCarloService({ prisma }) {
   }
 
   function runSimulation(tradeReturns, random, options = {}) {
-    const slippage = Number(options.slippagePct || 0.15) / 100;
-    const partialFillProbability = Number(options.partialFillProbability || 0.1);
+    const slippage = numberOption(options.slippagePct, 0.15, "slippagePct", 0, 100) / 100;
+    const partialFillProbability = numberOption(options.partialFillProbability, 0.1, "partialFillProbability", 0, 1);
+    if (!tradeReturns.length || tradeReturns.some((value) => !Number.isFinite(value) || value < -100)) {
+      throw new Error("Stress testing requires finite trade returns of at least -100%.");
+    }
     let equity = 100;
     let peak = 100;
     let maxDrawdown = 0;
+    let ruined = false;
 
     for (const tradeReturn of shuffle(tradeReturns, random)) {
-      const delayPenalty = (random() - 0.5) * slippage;
+      const delayPenalty = random() * slippage;
       const fillRatio = random() < partialFillProbability ? 0.5 + random() * 0.4 : 1;
       equity *= 1 + ((tradeReturn / 100) - delayPenalty) * fillRatio;
+      equity = Math.max(0, equity);
+      ruined ||= equity <= 70;
       peak = Math.max(peak, equity);
       maxDrawdown = Math.min(maxDrawdown, ((equity - peak) / peak) * 100);
     }
@@ -34,7 +51,8 @@ function createMonteCarloService({ prisma }) {
     return {
       returnPct: equity - 100,
       maxDrawdown,
-      ruined: equity <= 70,
+      ruined,
+      years: Number(options.years) > 0 ? Number(options.years) : null,
       drawdown20: maxDrawdown <= -20,
     };
   }
@@ -58,12 +76,28 @@ function createMonteCarloService({ prisma }) {
         (simulations.filter((item) => item.ruined).length / Math.max(1, simulations.length)) * 100,
       probability20Drawdown:
         (simulations.filter((item) => item.drawdown20).length / Math.max(1, simulations.length)) * 100,
-      expectedCagr: averageReturn,
+      expectedReturn: averageReturn,
+      expectedCagr: simulations.length && simulations.every((item) => item.years > 0)
+        ? simulations.reduce((sum, item) => sum + ((Math.max(0, 1 + item.returnPct / 100) ** (1 / item.years)) - 1) * 100, 0) / simulations.length
+        : null,
       simulations,
     };
   }
 
-  async function runMonteCarloStress({ userId, experimentId, body = {} }) {
+  async function runMonteCarloStress({ userId, experimentId, body = {}, basic = false }) {
+    const feature = basic ? "research.monte_carlo" : "research.monte_carlo_advanced";
+    const access = await entitlements?.assert(userId, feature);
+    if (!basic) await entitlements?.assert(userId, "research.stress_testing");
+    const maximum = access?.limits.monteCarloPaths ?? 1000;
+    if (maximum < 1) throw accessError("USAGE_LIMIT_EXCEEDED", { bucket: "monteCarloPaths", limit: maximum });
+    const simulationCount = numberOption(body.simulationCount, Math.min(maximum, basic ? 100 : 500),
+      "simulationCount", entitlements ? 1 : 100, entitlements ? 10000 : 1000, true);
+    if (simulationCount > maximum) throw accessError("USAGE_LIMIT_EXCEEDED", {
+      bucket: "monteCarloPaths", limit: maximum, requested: simulationCount,
+    });
+    const seed = numberOption(body.seed, 42, "seed", 0, 4294967295, true);
+    numberOption(body.slippagePct, 0.15, "slippagePct", 0, 100);
+    numberOption(body.partialFillProbability, 0.1, "partialFillProbability", 0, 1);
     const experiment = await prisma.run((db) =>
       db.strategyExperiment.findFirst({
         where: { id: experimentId, userId },
@@ -93,10 +127,12 @@ function createMonteCarloService({ prisma }) {
       throw new Error("Run at least one backtest with persisted trades before stress testing.");
     }
 
-    const simulationCount = Math.min(1000, Math.max(100, Number(body.simulationCount || 500)));
-    const random = createRandom(Number(body.seed || 42));
+    await entitlements?.assert(userId, feature);
+    const random = createRandom(seed);
+    const dates = trades.flatMap((trade) => [trade.entryDate, trade.exitDate]).filter(Boolean).map((date) => new Date(date).getTime()).filter(Number.isFinite);
+    const years = dates.length > 1 ? (Math.max(...dates) - Math.min(...dates)) / (365.25 * 86400000) : null;
     const simulations = Array.from({ length: simulationCount }, () =>
-      runSimulation(tradeReturns, random, body)
+      runSimulation(tradeReturns, random, { ...body, years })
     );
     const summary = summarizeSimulations(simulations);
     const persisted = await prisma.run((db) =>

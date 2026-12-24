@@ -1,3 +1,6 @@
+import ExecutionOperatorPanel from "./components/ExecutionOperatorPanel";
+import useDeferredEffect from "../../hooks/useDeferredEffect";
+import { sanitizeBrokerConfigForStorage, isForbiddenSecretKey } from "./brokerStorage";
 import { useEffect, useMemo, useRef, useState } from "react";
 import AccountSnapshot from "./components/AccountSnapshot";
 import BrokerFillsPanel from "./components/BrokerFillsPanel";
@@ -28,35 +31,6 @@ import useAutoBrokerLedgerSync from "./hooks/useAutoBrokerLedgerSync";
 
 const SELECTED_BROKER_STORAGE_KEY = "brokerCenterSelectedBroker";
 const BROKER_CONFIG_STORAGE_KEY = "brokerCenterDraftConfig";
-const FORBIDDEN_SECRET_KEY_PATTERN =
-  /(password|secret|token|key|apiKey|privateKey|tradingPassword|tradingPasswordMd5|authorization|cookie|csrf)/i;
-
-function devWarn(message, details = {}) {
-  if (import.meta.env.DEV) {
-    console.warn(`[Broker Center] ${message}`, details);
-  }
-}
-
-function isForbiddenSecretKey(key) {
-  return FORBIDDEN_SECRET_KEY_PATTERN.test(String(key || ""));
-}
-
-export function sanitizeBrokerConfigForStorage(config = {}, context = "broker-config") {
-  const sanitized = {};
-
-  Object.entries(config || {}).forEach(([key, value]) => {
-    if (isForbiddenSecretKey(key)) {
-      devWarn("Removed secret-like key from broker localStorage payload.", {
-        context,
-        key,
-      });
-      return;
-    }
-    sanitized[key] = value;
-  });
-
-  return sanitized;
-}
 
 function getEmptyDraftConfigs() {
   return {
@@ -317,15 +291,17 @@ function buildCapabilityItems(provider, capabilities) {
       label: "Paper Orders",
       state: capabilities?.canPlaceOrders ? "available" : "blocked",
       detail: capabilities?.canPlaceOrders
-        ? "Paper-routed broker orders are available behind approval and safety gates."
+        ? capabilities?.supports?.protectiveOrders?.supported
+          ? "Protected paper entries are available behind approval and safety gates."
+          : "New entries are blocked because linked protection is unavailable. Existing positions can still be closed."
         : "Broker-routed paper orders remain locked.",
     },
     {
-      label: "Live Disabled",
+      label: "Workspace live actions",
       state: capabilities?.liveExecutionEnabled ? "available" : "blocked",
       detail: capabilities?.liveExecutionEnabled
         ? "Live execution is enabled."
-        : "Live execution is disabled by app policy.",
+        : "Live execution uses the separately gated operator console.",
     },
   ];
 }
@@ -460,7 +436,6 @@ export default function BrokerPage({
   onChange,
   onRefresh,
   onSave,
-  onTest,
   orders,
   preflight,
   reconciliation,
@@ -507,7 +482,7 @@ export default function BrokerPage({
     window.localStorage.setItem(BROKER_CONFIG_STORAGE_KEY, JSON.stringify(sanitizedPayload));
   }, [safeDraftConfigs]);
 
-  useEffect(() => {
+  useDeferredEffect(() => {
     setSafeDraftConfigs((current) => ({
       ...current,
       [BROKER_PROVIDERS.IBKR]: {
@@ -564,7 +539,7 @@ export default function BrokerPage({
     };
   }, [selectedBroker]);
 
-  useEffect(() => {
+  useDeferredEffect(() => {
     if (selectedBroker !== BROKER_PROVIDERS.MOOMOO) {
       setAccountOptions([]);
       setSelectedAccountId("");
@@ -582,7 +557,7 @@ export default function BrokerPage({
     };
   }, []);
 
-  useEffect(() => {
+  useDeferredEffect(() => {
     if (
       reconciliationOverride &&
       reconciliation &&
@@ -593,7 +568,7 @@ export default function BrokerPage({
     }
   }, [reconciliation, reconciliationOverride]);
 
-  useEffect(() => {
+  useDeferredEffect(() => {
     if (
       preflightOverride &&
       preflight &&
@@ -604,7 +579,7 @@ export default function BrokerPage({
   }, [preflight, preflightOverride]);
 
   const brokerMeta = BROKER_METADATA[selectedBroker];
-  const selectedConfig = safeDraftConfigs[selectedBroker] || {};
+  const selectedConfig = useMemo(() => safeDraftConfigs[selectedBroker] || {}, [safeDraftConfigs, selectedBroker]);
   const selectedSecretInputs = secretDraftInputs[selectedBroker] || {};
   const selectedSecretFields = brokerMeta.secretFields || [];
   const isConfiguredProvider =
@@ -641,7 +616,7 @@ export default function BrokerPage({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedBroker, selectedAccountId, selectedConfig.accountId]);
 
-  const effectiveHealth =
+  const effectiveHealth = useMemo(() => (
     selectedBroker === BROKER_PROVIDERS.INTERNAL_PAPER
       ? BROKER_METADATA[BROKER_PROVIDERS.INTERNAL_PAPER].staticHealth
       : isConfiguredProvider
@@ -657,7 +632,7 @@ export default function BrokerPage({
             status: selectedBroker === BROKER_PROVIDERS.IBKR ? "COMING_SOON" : "NOT_ACTIVE",
             lastError: null,
             config: selectedConfig,
-          };
+          }), [selectedBroker, isConfiguredProvider, health, selectedConfig]);
 
   const effectiveAccount =
     selectedBroker === BROKER_PROVIDERS.INTERNAL_PAPER
@@ -1101,6 +1076,7 @@ export default function BrokerPage({
 
   return (
     <section className="ibkr-panel broker-readiness-panel">
+      <ExecutionOperatorPanel />
       <ConfirmDialog
         cancelLabel="Cancel"
         confirmLabel="Sync ledger"
@@ -1198,7 +1174,7 @@ export default function BrokerPage({
 
       <ReconciliationTable
         reconciliation={effectiveReconciliation}
-        canSync={isConfiguredProvider}
+        canSync={isConfiguredProvider && effectiveAccount?.accountMode !== "live" && selectedConfig?.tradeEnv !== "REAL"}
         isSyncing={isSyncingLedger || isBackgroundSyncingLedger}
         syncState={ledgerSyncState}
         onImportOrder={handleImportBrokerOrder}

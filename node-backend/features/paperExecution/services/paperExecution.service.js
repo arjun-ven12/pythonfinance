@@ -1,8 +1,11 @@
+const { executionPrice } = require("../../../services/executionQuote");
+const ledgerRepository = require("../../../repositories/transactionLedgerRepository");
 function createPaperExecutionService({
   appendOutput,
   appendPaperExecution,
   ensureLedgerInitialized,
   getPortfolioForUser,
+  getQuote = null,
   getProcessFailureMessage,
   getPythonPath,
   parseJsonOutput,
@@ -18,32 +21,45 @@ function createPaperExecutionService({
     return new Promise(async (resolve, reject) => {
       try {
         const ownerId = requireUserId(userId);
+        const control = await prisma.run(db => db.executionControl.findUnique({ where: { userId: ownerId } }));
+        const governed = control?.mode === "PAPER_AUTONOMOUS";
+        const executionGeneration = governed ? control.generation : undefined;
+        if (governed && String(order.side || "BUY").toUpperCase() === "BUY" && control.status !== "ACTIVE") throw new Error("Paper entries are stopped by the execution controller.");
+        if (getQuote) {
+          const currentPrice = executionPrice(await getQuote(ownerId, order.symbol), governed ? { maxAgeMs: control.policy.maxQuoteAgeMs } : {});
+          if (Number(order.validated_price) > 0 && Math.abs(currentPrice / Number(order.validated_price) - 1) > 0.01) throw new Error("Price moved more than 1% since validation; revalidate the order.");
+          if (order.max_notional != null && currentPrice * Number(order.quantity) > Number(order.max_notional)) {
+            throw new Error("Fresh quote exceeds the automated trade notional limit.");
+          }
+          order = { ...order, current_price: currentPrice };
+        }
         const [portfolio, paperTrades] = await Promise.all([
           getPortfolioForUser(ownerId),
           prisma.run((db) =>
             db.paperTrade.findMany({
-              where: { userId: ownerId },
-              orderBy: { filledAt: "asc" },
-              take: 1000,
+              // Python needs only this approval for duplicate detection. Never
+              // send raw prior results: they contain earlier trade histories.
+              where: { userId: ownerId, approvalRequestId: order.approval_request_id || "__none__" },
+              take: 1,
+              select: { id: true, approvalRequestId: true, symbol: true, side: true, quantity: true, fillPrice: true, fee: true },
             })
           ),
         ]);
+        if (governed && String(order.side || "BUY").toUpperCase() === "BUY") {
+          const latest = await prisma.run(db => db.executionControl.findUnique({ where: { userId: ownerId } }));
+          if (!latest || latest.status !== "ACTIVE" || latest.generation !== executionGeneration) throw new Error("Paper entries were stopped or superseded during validation.");
+        }
         const child = spawn(
           getPythonPath(),
           [
             paperExecutionPath,
             "--user-id",
             ownerId,
-            "--order-json",
-            JSON.stringify(order),
-            "--portfolio-json",
-            JSON.stringify(portfolio.ledgerState || {}),
-            "--paper-trades-json",
-            JSON.stringify({ trades: paperTrades }),
+            "--input-stdin",
           ],
           {
             cwd: pythonEngineDir,
-            stdio: ["ignore", "pipe", "pipe"],
+            stdio: ["pipe", "pipe", "pipe"],
           }
         );
         let stdout = "";
@@ -56,6 +72,11 @@ function createPaperExecutionService({
           stderr = appendOutput(stderr, chunk);
         });
         child.on("error", reject);
+        child.stdin.on("error", reject);
+        const { equity_history: _history, ...state } = portfolio.ledgerState || {};
+        child.stdin.end(JSON.stringify({ order, portfolio: state, paper_trades: { trades: paperTrades.map((trade) => ({
+          ...trade, approval_request_id: trade.approvalRequestId, fill_price: trade.fillPrice,
+        })) } }));
         child.on("close", (code) => {
           if (code !== 0) {
             const error = new Error(
@@ -67,7 +88,7 @@ function createPaperExecutionService({
           }
 
           try {
-            resolve(parseJsonOutput(stdout));
+            resolve({ ...parseJsonOutput(stdout), ...(executionGeneration == null ? {} : { executionGeneration }) });
           } catch (error) {
             error.details = { stdout, stderr };
             reject(error);
@@ -95,6 +116,7 @@ function createPaperExecutionService({
 
     return prisma.run((db) =>
       db.$transaction(async (transaction) => {
+        await ledgerRepository.lockUserChain(transaction, ownerId);
         const approval = await transaction.approvalRequest.findFirst({
           where: { id: approvalRequestId, userId: ownerId },
         });
@@ -115,6 +137,17 @@ function createPaperExecutionService({
           const error = new Error("Approval request must be APPROVED before paper execution.");
           error.statusCode = 409;
           throw error;
+        }
+        if (String(trade.side).toUpperCase() === "BUY") {
+          // Serialize the final paper fill against emergency stop, including a
+          // stop followed by reactivation while Python was computing the fill.
+          await transaction.$queryRaw`SELECT "userId" FROM "ExecutionControl" WHERE "userId" = ${ownerId} FOR UPDATE`;
+          const control = await transaction.executionControl.findUnique({ where: { userId: ownerId } });
+          if ((control?.mode === "PAPER_AUTONOMOUS" || paperResult.executionGeneration != null) &&
+              (!control || control.mode !== "PAPER_AUTONOMOUS" || control.status !== "ACTIVE" || control.generation !== paperResult.executionGeneration)) {
+            const error = new Error("Paper execution was stopped or superseded before ledger commit.");
+            error.code = "ACTIVATION_CHANGED"; error.statusCode = 409; throw error;
+          }
         }
 
         const cached = await transaction.portfolioState.findFirst({
@@ -155,7 +188,7 @@ function createPaperExecutionService({
         const beforeQuantity = Number(beforePosition?.quantity || 0);
         const beforeRealizedPnl = Number(cached?.stateJson?.realized_pnl || 0);
         await appendPaperExecution(transaction, ownerId, {
-          trade,
+          trade: { ...trade, stop_loss: approval.stopLoss, take_profit: approval.takeProfit, strategyVersionId: approval.raw?.strategyVersionId },
           executionId: paperTrade.id,
           orderId: approvalRequestId,
           approvalId: approvalRequestId,

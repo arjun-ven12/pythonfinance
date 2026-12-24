@@ -95,6 +95,10 @@ function getRequestOrderPayload(request) {
     quantity: Number(request.quantity),
     entry_price: Number(request.entryPrice),
     current_price: Number(request.entryPrice),
+    stop_loss: request.stopLoss == null ? null : Number(request.stopLoss),
+    take_profit: request.takeProfit == null ? null : Number(request.takeProfit),
+    strategyVersionId: request.raw?.strategyVersionId || null,
+    trailing_distance: request.raw?.order?.trailing_distance ?? null,
     limitPrice: Number(request.entryPrice),
     limit_price: Number(request.entryPrice),
     source: "approval_workflow",
@@ -353,6 +357,7 @@ async function createApprovalRequestRecord(data, userId) {
             },
           },
         ]);
+        if (request.status === "PENDING") await require("../../mobile/mobilePush").queuePush(ownerId, { id: `approval:${request.id}`, category: "APPROVAL" }, transaction);
         return request;
       })
     );

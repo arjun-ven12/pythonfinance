@@ -85,6 +85,7 @@ function createService(overrides = {}) {
   const invalidatedUsers = [];
   const adapter = {
     provider: "MOOMOO",
+    getCapabilities: async () => ({ supports: { protectiveOrders: { supported: true } } }),
     getMarketData: async () => ({ marketData: { close: 101 } }),
     previewOrder: async () => ({ preview: { estimatedTotal: 505 } }),
     placeOrder: async () => ({
@@ -141,7 +142,7 @@ function createService(overrides = {}) {
     },
     prisma: createPrismaStub(),
     runPreTradeAnalysis: async () => ({
-      allow_trade: true,
+      allow_trade: true, recommendation: "EXECUTE",
       safety_violations: [],
       upcoming_events: [],
       news_reasoning: {},
@@ -246,7 +247,7 @@ test("broker paper execution runs pre-trade analysis in simulation mode", async 
       runPreTradeAnalysis: async (_userId, payload) => {
         receivedPayload = payload;
         return {
-          allow_trade: true,
+          allow_trade: true, recommendation: "EXECUTE",
           safety_violations: [],
           upcoming_events: [],
           news_reasoning: {},
@@ -737,4 +738,27 @@ test("manual reconciliation can mark a tracked missing broker order as cancelled
     state.events.some((event) => event.eventType === "MARKED_CANCELLED_MANUALLY"),
     true
   );
+});
+
+test("an uncertain broker submission cannot be retried blindly", async () => {
+  const { service, state } = createService({ adapter: { placeOrder: async () => { throw new Error("Connection lost after send"); } } });
+  await assert.rejects(service.executeApproval("user-1", "approval-1", { confirmSubmit: true }), /Connection lost/);
+  assert.equal(state.orders[0].status, "SUBMISSION_UNKNOWN");
+  assert.equal(state.events.at(-1).eventType, "SUBMISSION_UNKNOWN");
+  await assert.rejects(service.executeApproval("user-1", "approval-1", { confirmSubmit: true }), /already exists/);
+});
+
+test("post-submit synchronization failure preserves the submitted order", async () => {
+  const { service, state } = createService({ adapter: { getExecutions: async () => { throw new Error("Sync unavailable"); } } });
+  await assert.rejects(service.executeApproval("user-1", "approval-1", { confirmSubmit: true }), /Sync unavailable/);
+  assert.equal(state.orders[0].status, "SUBMITTED");
+  assert.equal(state.events.at(-1).eventType, "SYNC_FAILED");
+});
+
+test("unsupported native protection blocks broker entry before submission state exists", async () => {
+  const { service, state } = createService({ adapter: {
+    getCapabilities: async () => ({ supports: { protectiveOrders: { supported: false } } }),
+  } });
+  await assert.rejects(service.executeApproval("user-1", "approval-1"), /native protective/);
+  assert.equal(state.orders.length, 0);
 });

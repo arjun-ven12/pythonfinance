@@ -2,6 +2,7 @@ import argparse
 import asyncio
 import contextlib
 import json
+import math
 import socket
 import sys
 from datetime import datetime, timezone
@@ -41,6 +42,10 @@ def parse_args():
     parser.add_argument("--order-type", choices=["MARKET", "LIMIT"], default="MARKET")
     parser.add_argument("--quantity", type=float)
     parser.add_argument("--limit-price", type=float)
+    parser.add_argument("--stop-loss", type=float)
+    parser.add_argument("--take-profit", type=float)
+    parser.add_argument("--trailing-distance", type=float)
+    parser.add_argument("--stop-price", type=float)
     parser.add_argument("--client-order-id")
     parser.add_argument("--broker-order-id")
     parser.add_argument("--timeout", type=float, default=8)
@@ -71,14 +76,11 @@ def build_contract(symbol):
 
 def infer_account_mode(managed_accounts, requested_mode, port):
     accounts = [str(account or "").strip().upper() for account in managed_accounts or [] if str(account or "").strip()]
-    if any(account.startswith("DU") for account in accounts):
+    if accounts and all(account.startswith("DU") for account in accounts):
         return "paper"
-    if any(account.startswith("U") for account in accounts):
+    if accounts and all(account.startswith("U") for account in accounts):
         return "live"
-    if requested_mode == "paper" and port == 7497:
-        return "paper"
-    if requested_mode == "live" and port == 7496:
-        return "live"
+    # Port numbers and requested mode are configuration, not account evidence.
     return "unknown"
 
 
@@ -112,6 +114,9 @@ def order_payload(trade):
         "orderType": getattr(order, "orderType", None),
         "quantity": getattr(order, "totalQuantity", None),
         "limitPrice": getattr(order, "lmtPrice", None),
+        "stopPrice": getattr(order, "auxPrice", None),
+        "parentId": getattr(order, "parentId", None),
+        "account": getattr(order, "account", None),
         "status": getattr(order_status, "status", None),
         "filled": getattr(order_status, "filled", None),
         "remaining": getattr(order_status, "remaining", None),
@@ -180,10 +185,10 @@ def ensure_paper_account(account_mode):
 def create_order(args, MarketOrder, LimitOrder):
     side = str(args.side or "").upper()
     quantity = float(args.quantity or 0)
-    if side not in {"BUY", "SELL"} or quantity <= 0:
+    if side not in {"BUY", "SELL"} or not math.isfinite(quantity) or quantity <= 0:
         raise ValueError("Valid side and quantity are required.")
     if args.order_type == "LIMIT":
-        if args.limit_price is None:
+        if args.limit_price is None or not math.isfinite(args.limit_price) or args.limit_price <= 0:
             raise ValueError("Limit price is required for LIMIT orders.")
         order = LimitOrder(side, quantity, args.limit_price)
     else:
@@ -224,7 +229,7 @@ def fetch_account_snapshot(ib, args):
                 "symbol": position.contract.localSymbol or position.contract.symbol,
                 "quantity": position.position,
                 "averageCost": position.avgCost,
-                "marketValue": position.marketValue,
+                "marketValue": getattr(position, "marketValue", None),
                 "account": position.account,
             }
             for position in positions
@@ -329,41 +334,160 @@ def action_preview_order(ib, args, MarketOrder, LimitOrder):
     )
 
 
+def protective_orders(ib, args, parent, LimitOrder):
+    stop = getattr(args, "stop_loss", None)
+    target = getattr(args, "take_profit", None)
+    distance = getattr(args, "trailing_distance", None)
+    if not any(value is not None for value in (stop, target, distance)):
+        return [parent]
+    if args.side != "BUY":
+        raise ValueError("Native protective brackets support long BUY entries only.")
+    if stop is None or not math.isfinite(stop) or stop <= 0:
+        raise ValueError("A positive stop loss is required for protected broker entries.")
+    if target is not None and (not math.isfinite(target) or target <= stop):
+        raise ValueError("Take profit must be above the stop loss.")
+    if parent.orderType == "LMT" and (stop >= parent.lmtPrice or (target is not None and target <= parent.lmtPrice)):
+        raise ValueError("Protection must bracket the entry limit price.")
+    from ib_insync import Order
+    parent.orderId = ib.client.getReqId()
+    parent.transmit = False
+    orders = [parent]
+    if target is not None:
+        profit = LimitOrder("SELL", args.quantity, target)
+        profit.orderId = ib.client.getReqId()
+        profit.parentId = parent.orderId
+        profit.orderRef = f"{args.client_order_id or parent.orderId}:target"
+        profit.transmit = False
+        orders.append(profit)
+    if distance is not None:
+        if not math.isfinite(distance) or distance <= 0:
+            raise ValueError("Trailing distance must be positive.")
+        protective = Order(action="SELL", totalQuantity=args.quantity, orderType="TRAIL", auxPrice=distance, trailStopPrice=stop)
+    else:
+        protective = Order(action="SELL", totalQuantity=args.quantity, orderType="STP", auxPrice=stop)
+    protective.orderId = ib.client.getReqId()
+    protective.parentId = parent.orderId
+    protective.orderRef = f"{args.client_order_id or parent.orderId}:stop"
+    protective.tif = "GTC"
+    protective.transmit = True
+    orders.append(protective)
+    for order in orders:
+        order.account = parent.account
+        if order.parentId:
+            order.tif = "GTC"
+    return orders
+
+
+def submission_acknowledgement(trades):
+    statuses = [str(getattr(getattr(trade, "orderStatus", None), "status", "") or "") for trade in trades]
+    if not statuses:
+        return False, "UNCONFIRMED", "NO_ACKNOWLEDGEMENT"
+    accepted = {"PreSubmitted", "Submitted", "Filled"}
+    if statuses[0] in accepted and len(statuses) > 1 and "Filled" in statuses[1:]:
+        parent_filled = float(getattr(trades[0].orderStatus, "filled", 0) or 0)
+        exits_filled = sum(float(getattr(trade.orderStatus, "filled", 0) or 0) for trade in trades[1:])
+        if statuses[0] == "Filled" and parent_filled > 0 and exits_filled >= parent_filled:
+            return True, "POSITION_EXITED", "EXIT_FILLED"
+        return False, "UNCONFIRMED", "NOT_WORKING"
+    if all(status in accepted for status in statuses):
+        return True, "BROKER_NATIVE" if len(statuses) > 1 else "NONE", "ACKNOWLEDGED"
+    failed = {"Inactive", "Cancelled", "ApiCancelled"}
+    return False, "UNCONFIRMED", "NOT_WORKING" if any(status in failed for status in statuses) else "PENDING_ACKNOWLEDGEMENT"
+
+
 def action_place_paper_order(ib, args, MarketOrder, LimitOrder):
     snapshot = fetch_account_snapshot(ib, args)
     ensure_paper_account(snapshot["accountMode"])
+    if len(snapshot["managedAccounts"]) != 1:
+        raise ValueError("Order entry requires exactly one confirmed paper account; account selection is ambiguous.")
+    if args.side == "BUY" and getattr(args, "stop_loss", None) is None:
+        raise ValueError("Broker BUY entries require a protective stop loss.")
+    if args.side == "SELL":
+        base = str(args.symbol).upper().removesuffix(".SI")
+        owned = sum(float(position["quantity"]) for position in snapshot["positions"]
+                    if str(position["symbol"]).upper().removesuffix(".SI") == base)
+        if not math.isfinite(float(args.quantity or 0)) or not 0 < float(args.quantity or 0) <= owned:
+            raise ValueError("SELL quantity exceeds the confirmed broker long position.")
+        if any(order.get("parentId") and str(order.get("symbol", "")).upper().removesuffix(".SI") == base
+               for order in snapshot["openOrders"]):
+            raise ValueError("Cancel linked protective orders and confirm cancellation before manually closing this position.")
     contract = build_contract(args.symbol)
-    order = create_order(args, MarketOrder, LimitOrder)
-    with contextlib.redirect_stdout(sys.stderr):
-        ib.qualifyContracts(contract)
-        trade = ib.placeOrder(contract, order)
-        ib.sleep(2)
+    parent = create_order(args, MarketOrder, LimitOrder)
+    parent.account = snapshot["managedAccounts"][0]
+    orders = protective_orders(ib, args, parent, LimitOrder)
+    sent = []
+    transmission_attempted = False
+    try:
+        with contextlib.redirect_stdout(sys.stderr):
+            ib.qualifyContracts(contract)
+            for order in orders:
+                transmission_attempted = transmission_attempted or bool(order.transmit)
+                sent.append(ib.placeOrder(contract, order))
+            ib.sleep(0.2)
+            # PendingSubmit is not broker acceptance. Keep the wait bounded.
+            for _ in range(max(1, min(50, int(getattr(args, "timeout", 8) / 0.2)))):
+                acknowledged, _, state = submission_acknowledgement(sent)
+                if acknowledged or state == "NOT_WORKING":
+                    break
+                ib.sleep(0.2)
+    except Exception:
+        # Before transmission these are staged orders only. After a transmission
+        # attempt the parent may have filled: preserve exits and require reconciliation.
+        if not transmission_attempted:
+            for trade in sent:
+                with contextlib.suppress(Exception):
+                    ib.cancelOrder(trade.order)
+        raise
+    acknowledged, mode, state = submission_acknowledgement(sent)
+    return result(acknowledged, action="placePaperOrder", paperConfirmed=True,
+                  order=order_payload(sent[0]), protectiveOrders=[order_payload(trade) for trade in sent[1:]],
+                  protectionMode=mode, protectionStatus=state,
+                  reconciliationRequired=not acknowledged,
+                  error=None if acknowledged else "Broker submission/protection is not acknowledged; reconcile the returned orders before retrying.",
+                  fills=[fill_payload(fill) for trade in sent for fill in trade.fills])
 
-    return result(
-        True,
-        action="placePaperOrder",
-        paperConfirmed=True,
-        order=order_payload(trade),
-        fills=[fill_payload(fill) for fill in trade.fills],
-    )
+
+def owned_open_order(ib, args):
+    snapshot = fetch_account_snapshot(ib, args)
+    ensure_paper_account(snapshot["accountMode"])
+    trades = ib.reqOpenOrders()
+    match = next((trade for trade in trades if str(trade.order.orderId) == str(args.broker_order_id)), None)
+    if not match:
+        raise RuntimeError("Broker order not found among this client's open orders.")
+    if match.order.clientId != args.client_id or match.order.account not in snapshot["managedAccounts"]:
+        raise RuntimeError("Order is not owned by this API client and confirmed paper account.")
+    return match, trades
+
+
+def action_modify_order(ib, args):
+    match, trades = owned_open_order(ib, args)
+    if args.quantity is None and args.limit_price is None and getattr(args, "stop_price", None) is None:
+        raise ValueError("Supply a new quantity, limit price or stop price.")
+    if args.quantity is not None:
+        if not math.isfinite(args.quantity) or args.quantity <= 0 or args.quantity <= float(match.orderStatus.filled or 0):
+            raise ValueError("Total quantity must be finite and greater than the already filled quantity.")
+        if match.order.parentId or any(trade.order.parentId == match.order.orderId for trade in trades):
+            raise ValueError("Bracket quantities cannot be modified independently; cancel and revalidate the entire bracket.")
+        match.order.totalQuantity = args.quantity
+    if args.limit_price is not None:
+        if match.order.orderType != "LMT" or not math.isfinite(args.limit_price) or args.limit_price <= 0:
+            raise ValueError("A positive limit price can only modify a LIMIT order.")
+        match.order.lmtPrice = args.limit_price
+    if getattr(args, "stop_price", None) is not None:
+        if match.order.orderType != "STP" or not math.isfinite(args.stop_price) or args.stop_price <= 0:
+            raise ValueError("A positive stop price can only modify a STOP order.")
+        match.order.auxPrice = args.stop_price
+    with contextlib.redirect_stdout(sys.stderr):
+        updated = ib.placeOrder(match.contract, match.order)
+        ib.sleep(1)
+    return result(True, action="modifyPaperOrder", paperConfirmed=True, order=order_payload(updated))
 
 
 def action_cancel_order(ib, args):
     if not args.broker_order_id:
         raise ValueError("brokerOrderId is required.")
 
-    with contextlib.redirect_stdout(sys.stderr):
-        open_trades = ib.reqAllOpenOrders()
-    match = next(
-        (
-            trade
-            for trade in open_trades
-            if str(getattr(getattr(trade, "order", None), "orderId", "")) == str(args.broker_order_id)
-        ),
-        None,
-    )
-    if not match:
-        raise RuntimeError("Broker order not found among open orders.")
+    match, _trades = owned_open_order(ib, args)
 
     with contextlib.redirect_stdout(sys.stderr):
         ib.cancelOrder(match.order)
@@ -513,7 +637,7 @@ def main():
         )
         return
 
-    readonly = args.action not in {"preview-order", "place-paper-order", "cancel-order"}
+    readonly = args.action not in {"preview-order", "place-paper-order", "cancel-order", "modify-order"}
     ib = None
     try:
         ib, MarketOrder, LimitOrder = connect_ib(args, readonly=readonly)
@@ -525,6 +649,7 @@ def main():
             "preview-order": lambda: action_preview_order(ib, args, MarketOrder, LimitOrder),
             "place-paper-order": lambda: action_place_paper_order(ib, args, MarketOrder, LimitOrder),
             "cancel-order": lambda: action_cancel_order(ib, args),
+            "modify-order": lambda: action_modify_order(ib, args),
             "order-status": lambda: action_order_status(ib, args),
             "fills": lambda: action_fills(ib, args),
         }

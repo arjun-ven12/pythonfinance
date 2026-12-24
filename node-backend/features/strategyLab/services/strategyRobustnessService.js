@@ -43,12 +43,20 @@ async function runStrategyRobustness({ experiment, runBacktest, baseConfig }) {
   const results = [];
 
   for (const variant of variants) {
+    const strategyJson = structuredClone(variant.settings.strategyJson || baseConfig.strategyConfig?.strategyJson || {});
+    if (strategyJson.executable) {
+      strategyJson.executable.parameters = {
+        ...strategyJson.executable.parameters,
+        ...Object.fromEntries(["emaFast", "emaSlow", "rsiThreshold", "signalThreshold"].filter((key) => variant.settings[key] != null).map((key) => [key, Number(variant.settings[key])])),
+      };
+    }
     const output = await runBacktest({
       ...baseConfig,
       startDate: variant.startDate || baseConfig.startDate,
       endDate: variant.endDate || baseConfig.endDate,
       strategyConfig: {
         ...variant.settings,
+        ...(strategyJson.executable ? { strategyJson } : {}),
         executionAssumptions: variant.executionAssumptions || baseConfig.strategyConfig?.executionAssumptions,
       },
       horizonProfile: {

@@ -17,7 +17,7 @@ function normalizeSide(value) {
   return String(value || "BUY").toUpperCase() === "SELL" ? "SELL" : "BUY";
 }
 
-async function persistAlerts({ userId, scanId, alerts = [] }) {
+async function persistAlerts({ userId, scanId, alerts = [], authorize }) {
 
   if (!alerts.length) {
     return 0;
@@ -69,7 +69,7 @@ async function persistAlerts({ userId, scanId, alerts = [] }) {
       console.error(`Alert delivery queue failed: ${error.message}`);
     });
   }
-  await alertDeliveryService.processDueDeliveries(userId).catch((error) => {
+  await alertDeliveryService.processDueDeliveries(userId, { authorize }).catch((error) => {
     console.error(`Alert delivery processing failed: ${error.message}`);
   });
 
@@ -87,7 +87,7 @@ function shouldCreateApproval(order, mode) {
     return route === "REQUEST_APPROVAL" || route === "BLOCKED";
   }
 
-  return route === "READY_FOR_AUTO_EXECUTION" || route === "BLOCKED";
+  return ["READY_FOR_AUTO_EXECUTION", "REQUEST_APPROVAL", "BLOCKED"].includes(route);
 }
 
 async function persistProposalsAndApprovals({
@@ -119,6 +119,9 @@ async function persistProposalsAndApprovals({
       ? await prisma.run((db) => db.opportunity.findFirst({ where: { userId, scanId, symbol }, orderBy: { opportunityScore: "desc" } }))
       : null;
 
+    const routedStrategy = order.strategy_config || sourceOpportunity?.raw?.strategy_config || activeStrategy;
+    const strategyVersionId = order.strategyVersionId || order.strategy_version_id || sourceOpportunity?.strategyVersionId || routedStrategy?.strategyVersionId || null;
+
     const existing = await prisma.run((db) =>
       db.proposedTrade.findFirst({
         where: {
@@ -147,10 +150,10 @@ async function persistProposalsAndApprovals({
         status: "PROPOSED",
         raw: {
           ...order,
-          strategyVersionId: activeStrategy?.strategyVersionId || null,
+          strategyVersionId,
           opportunityId: sourceOpportunity?.id || null,
           scanId,
-          active_strategy_config: activeStrategy || null,
+          active_strategy_config: routedStrategy || null,
         },
       };
       proposal = await prisma.run(async (db) => {
@@ -214,10 +217,10 @@ async function persistProposalsAndApprovals({
             raw: {
               proposed_trade_id: proposal.id,
               source: "scan_persistence",
-              strategyVersionId: activeStrategy?.strategyVersionId || null,
+              strategyVersionId,
               opportunityId: sourceOpportunity?.id || null,
               scanId,
-              active_strategy_config: activeStrategy || null,
+              active_strategy_config: routedStrategy || null,
               auto_execute_eligible:
                 mode === "FULL_AUTOMATION" &&
                 order.execution_route?.route === "READY_FOR_AUTO_EXECUTION",
@@ -263,6 +266,7 @@ async function persistCompletedScan({
   alerts = [],
   proposedOrders = { orders: [] },
   memoryIngestionService = null,
+  authorizeAlerts,
 }) {
   const ownerId = requireUserId(userId);
   const started = startedAt ? new Date(startedAt) : new Date();
@@ -276,6 +280,7 @@ async function persistCompletedScan({
     userId: ownerId,
     scanId: scan.id,
     alerts,
+    authorize: authorizeAlerts,
   });
   const { proposalCount, approvalCount, autoExecutionApprovalIds } =
     await persistProposalsAndApprovals({

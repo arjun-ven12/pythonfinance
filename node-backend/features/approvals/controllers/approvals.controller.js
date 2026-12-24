@@ -286,6 +286,7 @@ function createApprovalsController(deps) {
           stopLoss: request.stopLoss,
           takeProfit: request.takeProfit,
           simulationMode: true,
+          executionCheck: true,
         });
 
         const attributedPreTradeAnalysis = preserveStrategyAttribution(
@@ -300,7 +301,7 @@ function createApprovalsController(deps) {
         };
         const blockReason = getExecutionBlockReason(preTradeAnalysis);
 
-        if (!preTradeAnalysis.allow_trade && !manualOverride) {
+        if ((!preTradeAnalysis.allow_trade || preTradeAnalysis.recommendation !== "EXECUTE") && !manualOverride) {
           const updated = await updateApprovalRequestRecord(req.params.id, {
             ...analysisUpdate,
             riskLevel: preTradeAnalysis.risk_level || request.riskLevel,
@@ -320,7 +321,7 @@ function createApprovalsController(deps) {
         }
 
         const paperResult = await runPaperOrder(
-          getRequestOrderPayload(request),
+          { ...getRequestOrderPayload(request), validated_price: preTradeAnalysis.validated_price },
           req.user.id
         );
 

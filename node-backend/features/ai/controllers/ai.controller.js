@@ -7,6 +7,7 @@ function createAiController(aiService, observabilityService = null) {
       } catch (error) {
         res.status(error.statusCode || error.status || 500).json({
           error: error.message,
+          code: error.code,
           details: error.details || null,
         });
       }

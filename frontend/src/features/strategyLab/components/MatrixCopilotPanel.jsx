@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import useDeferredEffect from "../../../hooks/useDeferredEffect";
+import { useCallback, useState } from "react";
 import { API_BASE_URL, apiFetch } from "../../../services/apiClient";
 import HistoricalContextUsed from "../../../components/common/HistoricalContextUsed";
 import { formatNumber, formatNumericValue } from "../../../utils/numberFormat";
@@ -52,14 +53,14 @@ export default function MatrixCopilotPanel() {
   const [scenarioHistory, setScenarioHistory] = useState([]);
   const [drafts, setDrafts] = useState([]);
   const [selectedDraft, setSelectedDraft] = useState(null);
-  async function request(path, options = {}) {
+  const request = useCallback(async (path, options = {}) => {
     const response = await apiFetch(`${API_BASE_URL}${path}`, options);
     const payload = await response.json();
     if (!response.ok)
       throw new Error(payload.error || "Matrix Copilot request failed.");
     return payload;
-  }
-  async function loadDrafts(includeDeleted = false) {
+  }, []);
+  const loadDrafts = useCallback(async function loadDrafts(includeDeleted = false) {
     try {
       const payload = await request(
         `/api/strategy-lab/matrix-copilot/proposals?includeDeleted=${includeDeleted}`,
@@ -68,11 +69,11 @@ export default function MatrixCopilotPanel() {
     } catch (requestError) {
       setError(requestError.message);
     }
-  }
-  useEffect(() => {
+  }, [request]);
+  useDeferredEffect(() => {
     if (["drafts", "deploy"].includes(surface))
       loadDrafts(surface === "drafts");
-  }, [surface]);
+  }, [surface, loadDrafts]);
   async function saveDraft() {
     if (!result?.proposal) return;
     setLoading(true);

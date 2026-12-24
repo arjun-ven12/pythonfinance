@@ -45,17 +45,23 @@ function toSafeUser(user) {
 
 async function authMiddleware(req, res, next) {
   try {
+    const { bearer, verifyMobileToken } = require('../features/mobile/mobileSession');
+    const nativeToken = bearer(req);
+    if (nativeToken) {
+      const native = req.mobileAuth || await verifyMobileToken(nativeToken);
+      req.mobileAuth = native; req.user = toSafeUser(native.user); return next();
+    }
     const token = req.cookies?.[ACCESS_COOKIE_NAME];
 
     if (!token) {
-      res.status(401).json({ error: "Authentication required." });
+      res.status(401).json({ code: "AUTHENTICATION_REQUIRED", error: "Authentication required." });
       return;
     }
 
     const payload = jwt.verify(token, getJwtSecret());
 
     if (payload.tokenType && payload.tokenType !== "access") {
-      res.status(401).json({ error: "Invalid or expired token." });
+      res.status(401).json({ code: "AUTHENTICATION_REQUIRED", error: "Invalid or expired token." });
       return;
     }
 
@@ -69,14 +75,14 @@ async function authMiddleware(req, res, next) {
     );
 
     if (!user) {
-      res.status(401).json({ error: "Invalid or expired token." });
+      res.status(401).json({ code: "AUTHENTICATION_REQUIRED", error: "Invalid or expired token." });
       return;
     }
 
     req.user = toSafeUser(user);
     next();
   } catch (_error) {
-    res.status(401).json({ error: "Invalid or expired token." });
+    res.status(401).json({ code: "AUTHENTICATION_REQUIRED", error: "Invalid or expired token." });
   }
 }
 

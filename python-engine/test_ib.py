@@ -1,4 +1,6 @@
-from ib_client import get_stock_price
+"""Manual broker diagnostic. Never connect during test discovery."""
 
-price = get_stock_price("AAPL")
-print(price)
+if __name__ == "__main__":
+    from ib_client import get_stock_price
+
+    print(get_stock_price("AAPL"))

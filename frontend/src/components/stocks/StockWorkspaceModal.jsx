@@ -1,3 +1,4 @@
+import useDeferredEffect from "../../hooks/useDeferredEffect";
 import { useEffect, useMemo, useState } from "react";
 import {
   ConfidenceBreakdownPanel,
@@ -15,15 +16,6 @@ function formatMoney(value, currency = "USD") {
     style: "currency",
     currency,
     maximumFractionDigits: numeric >= 100 ? 2 : 4,
-  }).format(numeric);
-}
-
-function formatCompactNumber(value) {
-  const numeric = Number(value);
-  if (!Number.isFinite(numeric)) return "-";
-  return new Intl.NumberFormat(undefined, {
-    notation: "compact",
-    maximumFractionDigits: 1,
   }).format(numeric);
 }
 
@@ -537,7 +529,7 @@ export default function StockWorkspaceModal({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [isOpen, onClose]);
 
-  useEffect(() => {
+  useDeferredEffect(() => {
     if (isOpen) {
       setActiveTab("trades");
     }

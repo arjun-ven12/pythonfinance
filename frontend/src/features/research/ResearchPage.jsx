@@ -1,3 +1,5 @@
+import { FeatureAccess, UsageIndicator } from "../subscriptions/FeatureAccess";
+import { useEntitlements } from "../subscriptions/entitlementContext";
 import { useState } from "react";
 import { API_BASE_URL, apiFetch } from "../../services/apiClient";
 import ResearchWorkspace from "./ResearchWorkspace";
@@ -58,7 +60,7 @@ function AffectedSystems({ value = {} }) {
 function ResearchResult({ item, onSave }) {
   const response = item.response;
   return <article className="research-report">
-    <header><div><span>{item.workflow.replaceAll("_", " ")}</span><h2>{item.question || "Market Brief"}</h2></div><div className="research-report-actions"><strong>{formatNumber(response.confidenceScore)}/100 confidence</strong><button onClick={() => onSave(item)} type="button">Save as Project</button></div></header>
+    <header><div><span>{item.workflow.replaceAll("_", " ")}</span><h2>{item.question || "Market Brief"}</h2></div><div className="research-report-actions"><strong>{formatNumber(response.confidenceScore)}/100 confidence</strong><button disabled={!onSave} onClick={() => onSave?.(item)} type="button">Save as Project</button></div></header>
     {item.freshness?.staleSources?.length > 0 && <p className="research-warning">Stale or missing sources: {item.freshness.staleSources.join(", ")}</p>}
     <section className="research-executive"><span>Executive Summary</span><p>{response.executiveSummary}</p></section>
     <section><h3>Relationship Map</h3><RelationshipMap value={response.relationshipMap} /></section>
@@ -80,7 +82,12 @@ export default function ResearchPage() {
   const config = WORKFLOWS.find(([key]) => key === workflow);
   const topicWorkflow = ["deep", "company", "theme", "compare"].includes(workflow);
   const impactWorkflow = workflow.endsWith("Impact");
+  const platform = useEntitlements();
+  const workspaceAccess = platform?.capabilities?.features["research.workspace"];
+  const workflowFeature = workflow === "company" ? "research.fundamentals"
+    : ["deep", "compare", "portfolioImpact", "strategyImpact", "matrixImpact"].includes(workflow) ? "research.workspace" : "market.ai";
   async function run() {
+    if (platform && !platform.capabilities?.features[workflowFeature].allowed) return;
     const value = query.trim();
     if (workflow !== "overview" && workflow !== "scanner" && workflow !== "watchlist" && workflow !== "upcoming" && !value) { setError("Enter a research question, symbol, sector, or theme."); return; }
     setLoading(true); setError("");
@@ -94,7 +101,7 @@ export default function ResearchPage() {
       const response = await apiFetch(`${API_BASE_URL}${config[2]}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
       const payload = await response.json(); if (!response.ok) throw new Error(payload.error || "Research request failed.");
       setHistory((current) => [{ ...payload, question: body.question }, ...current]); setQuery("");
-    } catch (requestError) { setError(requestError.message); } finally { setLoading(false); }
+    } catch (requestError) { setError(requestError.message); } finally { setLoading(false); window.dispatchEvent(new Event("quant:usage-change")); }
   }
   async function saveAsProject(item) {
     setLoading(true); setError("");
@@ -107,15 +114,21 @@ export default function ResearchPage() {
   }
   return <main className="research-page">
     <nav className="research-surface-switch" aria-label="Research area"><button aria-pressed={surface === "live"} onClick={() => setSurface("live")} type="button">Live Intelligence</button><button aria-pressed={surface === "workspace"} onClick={() => setSurface("workspace")} type="button">Research Workspace</button></nav>
-    {surface === "workspace" ? <ResearchWorkspace /> : <>
+    {surface === "workspace" ? <>
+      {platform && !workspaceAccess?.allowed && <FeatureAccess feature="research.workspace" />}
+      <ResearchWorkspace readOnly={Boolean(platform && !workspaceAccess?.allowed)} />
+    </> : <>
     <section className="research-hero"><div><p className="eyebrow">Research Copilot · Cross-System Intelligence</p><h1>What does this mean for your trading system?</h1><p>Evidence-backed links across market, regime, scanner, portfolio, strategies, matrix deployment, and saved research.</p></div><span>RESEARCH ONLY</span></section>
     <section className="research-console"><div className="research-workflows" aria-label="Research workflow">{WORKFLOWS.map(([key, label]) => <button aria-pressed={workflow === key} key={key} onClick={() => setWorkflow(key)} type="button">{label}</button>)}</div>
+      <FeatureAccess feature={workflowFeature}>
       <label htmlFor="research-query">{workflow === "symbol" ? "Symbol" : workflow === "company" ? "Company or symbol" : workflow === "sector" || workflow === "theme" || workflow === "deep" ? "Research topic" : workflow === "compare" ? "Compare" : "Research question"}</label>
       <div className="research-query"><input id="research-query" onChange={(event) => setQuery(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") run(); }} placeholder={workflow === "symbol" || workflow === "company" ? "NVDA" : workflow === "sector" || workflow === "theme" || workflow === "deep" ? "AI Infrastructure" : workflow === "compare" ? "NVDA vs AMD" : "What matters most to my trading system?"} value={query} /><button disabled={loading} onClick={run} type="button">{loading ? "Researching..." : workflow === "overview" ? "Generate Market Brief" : topicWorkflow ? "Build Research Report" : impactWorkflow ? "Analyze Impact" : "Run Research"}</button></div>
+      </FeatureAccess>
+      <UsageIndicator quota="aiRequests" />
       <div className="research-chips">{SUGGESTIONS.map((suggestion) => <button key={suggestion.label} onClick={() => { setWorkflow(suggestion.workflow); setQuery(suggestion.query); }} type="button">{suggestion.label}</button>)}</div>
       <div aria-live="polite">{error && <p className="engine-error">{error}</p>}{loading && <p className="research-status">Ranking current evidence and checking freshness...</p>}</div>
     </section>
     {history.length === 0 && !loading && <section className="research-empty-state"><strong>No research brief generated yet.</strong><p>Choose a workflow or start with a suggested question.</p></section>}
-    <section className="research-history">{history.map((item) => <ResearchResult item={item} key={`${item.generatedAt}-${item.question}`} onSave={saveAsProject} />)}</section></>}
+    <section className="research-history">{history.map((item) => <ResearchResult item={item} key={`${item.generatedAt}-${item.question}`} onSave={!platform || workspaceAccess?.allowed ? saveAsProject : undefined} />)}</section></>}
   </main>;
 }

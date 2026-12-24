@@ -11,7 +11,7 @@ from backtest import generate_research_signal_from_row, run_backtest
 from horizon_manager import apply_horizon_to_market_regime, get_horizon_profile
 from indicators import add_indicators
 from json_utils import dumps_json_strict
-from market_data import get_historical_data
+from market_data import get_historical_data, strategy_interval
 from metadata import get_symbol_metadata, load_metadata_cache, save_metadata_cache
 from news_filter import evaluate_news_filter
 from openai_news_reasoner import reason_about_news
@@ -564,7 +564,6 @@ emit_scan_progress(0, len(symbols), "LOADING_MARKET_DATA")
 
 for symbol_index, symbol in enumerate(symbols, start=1):
     try:
-        df = get_historical_data(symbol, period="1y")
         symbol_metadata = get_symbol_metadata(symbol, metadata_cache)
         effective_strategy_config, routing_cell = resolve_routed_strategy_config(
             strategy_config,
@@ -572,6 +571,7 @@ for symbol_index, symbol in enumerate(symbols, start=1):
             market_regime.get("regime"),
         )
         strategy_routes_by_matrix = has_allocation_matrix(strategy_config)
+        df = get_historical_data(symbol, period="1y", interval=strategy_interval(effective_strategy_config))
         effective_signal_config = build_signal_config(effective_strategy_config)
         effective_horizon_profile = build_active_horizon_profile(
             horizon_profile,
@@ -801,6 +801,7 @@ for symbol_index, symbol in enumerate(symbols, start=1):
             "opportunity_score": opportunity_score,
             "close": round(latest_close, 2),
             "rsi": rounded_number(latest.get("rsi_14")),
+            "atr_14": rounded_number(latest.get("atr_14"), digits=6),
             "backtest_return": backtest_result["total_return_pct"],
             "buy_and_hold": backtest_result["buy_and_hold_return_pct"],
             "win_rate": backtest_result["win_rate_pct"],
@@ -832,7 +833,9 @@ for symbol_index, symbol in enumerate(symbols, start=1):
             opportunity,
             portfolio_state=portfolio_state,
             horizon_profile=effective_horizon_profile,
+            risk_per_trade=float(get_strategy_value(effective_strategy_config, "risk_per_trade", "riskPerTrade", 0.01)),
         )
+        opportunity["proposed_order"] = position_order
         portfolio_fit = evaluate_portfolio_fit(
             opportunity=opportunity,
             portfolio_state=portfolio_state,
@@ -911,6 +914,7 @@ proposed_orders = generate_proposed_orders_from_scan_results(
     scan_results=scan_results,
     proposed_orders_file=None,
     execution_settings=execution_settings,
+    portfolio_state=portfolio_state,
 )
 emit_scan_progress(len(symbols), len(symbols), "PERSISTING_RESULTS")
 execution_artifacts = build_execution_artifacts(

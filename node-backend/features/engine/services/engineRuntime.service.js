@@ -3,6 +3,10 @@ const {
 } = require("../../strategyLab/services/strategyStorage.service");
 
 function createEngineRuntimeService({
+  resolveExecutionStrategy = async (_userId, strategy) => strategy,
+  leaseService = null,
+  entitlements = null,
+  marketSessionOpen = null,
   getDefaultExecutionSettings,
   getDefaultMarketUniverseSettings,
   getExecutionSettingsFromRequest,
@@ -54,7 +58,7 @@ async function readEngineStatus(userId) {
   return {
     ...getDefaultEngineStatus(),
     ...(stored?.status || {}),
-    is_running: schedulerControllers.has(userId),
+    is_running: Boolean(stored?.status?.is_running) || schedulerControllers.has(userId),
   };
 }
 
@@ -505,11 +509,13 @@ function buildScannerArgs(
 }
 
 async function startScanJobForUser(userId, body = {}, type = "MANUAL") {
+  await entitlements?.assert(userId, "market.scanner");
+  if (type === "SCHEDULED") await entitlements?.assert(userId, "trading.automation");
   const limit = getScanLimit(body.limit);
   const riskMultiplier = getRiskMultiplier(body.riskMultiplier);
   const horizon = getTradingHorizon(body.horizon ?? body.tradingHorizon);
   const scanSymbols = await getRequestedScanSymbols(body, userId);
-  const activeStrategy = await readActiveStrategyConfig(userId);
+  const activeStrategy = await resolveExecutionStrategy(userId, await readActiveStrategyConfig(userId));
   const scannerStrategyConfig = await buildScannerStrategyConfig(activeStrategy, userId);
   const currentMarketUniverseSettings = await readUserSetting(
     userId,
@@ -676,6 +682,8 @@ function stopUserScheduler(userId) {
     clearTimeout(controller.timer);
   }
   schedulerControllers.delete(userId);
+  clearInterval(controller.heartbeat);
+  if (controller.lease) void leaseService.release(controller.lease).catch(console.error);
   return true;
 }
 
@@ -692,6 +700,7 @@ async function startScheduler({
   strategyConfig = null,
   userId,
 }) {
+  await entitlements?.assert(userId, "trading.automation");
   const tradingHorizon = getTradingHorizon(horizon);
   const intervalMilliseconds = {
     "5min": 5 * 60 * 1000,
@@ -702,10 +711,17 @@ async function startScheduler({
   if (!intervalMilliseconds) {
     throw new Error("Scheduler interval must be one of 5min, 15min, 30min, or 1h.");
   }
+  const lease = leaseService ? await leaseService.acquire(`scheduler:${userId}`) : null;
+  if (leaseService && !lease) return readEngineStatus(userId);
   const controller = {
+    lease,
     stopped: false,
     timer: null,
   };
+  if (lease) {
+    controller.heartbeat = setInterval(() => leaseService.renew(lease).catch(() => stopUserScheduler(userId)), 15_000);
+    controller.heartbeat.unref?.();
+  }
   schedulerControllers.set(userId, controller);
   const schedulerConfig = {
     interval,
@@ -727,15 +743,35 @@ async function startScheduler({
       market_hours_only: marketHoursOnly,
       scheduler_config: schedulerConfig,
     });
-    controller.timer = setTimeout(runCycle, intervalMilliseconds);
+    controller.timer = setTimeout(() => void runCycle().catch(handleCycleFailure), intervalMilliseconds);
     controller.timer.unref?.();
   };
 
+  const handleCycleFailure = (error) => {
+    console.error(`Scheduler cycle failed: ${error.message}`);
+    if (!controller.stopped) {
+      controller.timer = setTimeout(() => void runCycle().catch(handleCycleFailure), intervalMilliseconds);
+      controller.timer.unref?.();
+    }
+  };
   const runCycle = async () => {
     if (controller.stopped) return;
+    try {
+      await entitlements?.assert(userId, "trading.automation");
+    } catch (error) {
+      if (!error.statusCode) throw error;
+      stopUserScheduler(userId);
+      await writeEngineStatus(userId, { is_running: false, next_run_at: null, last_error: error.message });
+      return;
+    }
     const market = marketUniverseSettings.market || "US";
 
-    if (!marketHoursOnly || isConfiguredMarketOpen(market)) {
+    const persisted = await prisma.run((db) => db.engineStatus.findUnique({ where: { userId } }));
+    if (persisted?.status?.is_running === false) { stopUserScheduler(userId); return; }
+    let marketOpen = !marketHoursOnly;
+    try { if (marketHoursOnly) marketOpen = marketSessionOpen ? await marketSessionOpen(market) : isConfiguredMarketOpen(market); }
+    catch (error) { await writeEngineStatus(userId, { last_error: error.message }); }
+    if (marketOpen) {
       try {
         await startScanJobForUser(
           userId,
@@ -792,7 +828,7 @@ async function startScheduler({
     market_hours_only: marketHoursOnly,
     scheduler_config: schedulerConfig,
   });
-  setImmediate(() => void runCycle());
+  setImmediate(() => void runCycle().catch(handleCycleFailure));
   return status;
 }
 
@@ -807,6 +843,13 @@ async function recoverSchedulers() {
 
   for (const record of records) {
     if (schedulerControllers.has(record.userId)) continue;
+    if (entitlements && !(await entitlements.getContext(record.userId).catch((error) => {
+      if (error.statusCode === 403) return null;
+      throw error;
+    }))?.features["trading.automation"].allowed) {
+      await writeEngineStatus(record.userId, { is_running: false, next_run_at: null, last_error: "Scheduled execution access is unavailable." });
+      continue;
+    }
     const config = record.status?.scheduler_config;
     if (!config || !config.interval) {
       await writeEngineStatus(record.userId, {

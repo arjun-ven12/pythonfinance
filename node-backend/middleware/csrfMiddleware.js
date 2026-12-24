@@ -25,7 +25,16 @@ function isCsrfExemptPath(pathname) {
 }
 
 function createCsrfProtectionMiddleware() {
-  return function csrfProtection(req, res, next) {
+  return async function csrfProtection(req, res, next) {
+    // Native bearer credentials are not ambient browser cookies. Validate the
+    // revocable native session before exempting its request from cookie CSRF.
+    const { bearer, verifyMobileToken } = require('../features/mobile/mobileSession');
+    const nativeToken = bearer(req);
+    if (nativeToken) {
+      try { req.mobileAuth = await verifyMobileToken(nativeToken); return next(); }
+      catch { return res.status(401).json({ error: 'Native session expired or revoked.' }); }
+    }
+    if (['/api/auth/mobile/login', '/api/auth/mobile/refresh', '/api/auth/mobile/logout'].includes(req.path)) { next(); return; }
     if (!isUnsafeMethod(req.method) || isCsrfExemptPath(req.path || req.originalUrl || "")) {
       next();
       return;
