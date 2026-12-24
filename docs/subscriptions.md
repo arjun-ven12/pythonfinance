@@ -107,3 +107,11 @@ The Node suite includes PostgreSQL integration tests for migration preservation,
 Live payment verification, checkout and cancellation require a deployed adapter and provider sandbox testing. Redis distribution requires configured Upstash credentials. Broker rollout requires a supported connection and its existing broker-specific acceptance checks.
 
 API clients can also send `Idempotency-Key` for AI requests. The monthly usage store rejects duplicate provider dispatches across replicas for that authenticated endpoint and operation.
+
+## Railway single-origin deployment
+
+The Railway image builds the dashboard with a same-origin API URL and runs the Node server and its managed Python subprocesses together. Attach a PostgreSQL service with pgvector and a persistent volume. Set `DATABASE_URL` using Railway's private service hostname, and keep the database private.
+
+Configure `FRONTEND_URL`, `BACKEND_URL`, and `CORS_ALLOWED_ORIGINS` to the HTTPS app origin. Set `TRUST_PROXY=true` behind Railway's ingress. Generate unique values for `JWT_SECRET`, `APP_ENCRYPTION_KEY_CURRENT`, `STRATEGY_MASTER_KEY`, and `AI_INTERNAL_GATEWAY_TOKEN` on first deploy and preserve them for upgrades. Leave the billing provider unset and `LIVE_TRADING_ENABLED=false`. Redis is optional. The existing Redis integration uses the Upstash REST interface. Node reaches the internal Python AI gateway over loopback.
+
+Railway runs `prisma migrate deploy` before activating the web service. Inspect the migration logs and check `/healthz` after deployment. For CLI uploads, use an archive of the exact Git commit and set `APP_RELEASE_COMMIT` to its SHA so the running service reports its revision. Prepare the owner account using an operator-controlled password before enabling normal account verification. Do not promote an account by email until its ownership has been established.

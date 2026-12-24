@@ -318,6 +318,18 @@ app.use(express.json({ limit: "1mb" }));
 app.use(dataSourceHeaders);
 app.use(createCsrfProtectionMiddleware());
 
+const frontendDist = process.env.FRONTEND_DIST_DIR && path.resolve(process.env.FRONTEND_DIST_DIR);
+if (frontendDist) {
+  app.use(express.static(frontendDist, {
+    index: false,
+    setHeaders(res, filename) {
+      if (filename.startsWith(path.join(frontendDist, "assets") + path.sep)) {
+        res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+      }
+    },
+  }));
+}
+
 const PORT = Number.parseInt(process.env.PORT, 10) || 3000;
 const projectRoot = path.join(__dirname, "..");
 const pythonEngineDir = path.join(projectRoot, "python-engine");
@@ -1602,13 +1614,24 @@ const {
 } = createTradesService();
 
 app.get("/healthz", async (_req, res) => {
-  try { await prisma.run((db) => db.$queryRaw`SELECT 1`); res.json({ status: "ok", database: "available", liveDispatchGate: false }); }
+  try {
+    await prisma.run((db) => db.$queryRaw`SELECT 1`);
+    const commit = process.env.APP_RELEASE_COMMIT || process.env.RAILWAY_GIT_COMMIT_SHA;
+    res.json({
+      status: "ok",
+      database: "available",
+      liveDispatchGate: false,
+      ...(/^[a-f0-9]{40}$/.test(commit || "") && { commit }),
+    });
+  }
   catch { res.status(503).json({ status: "unavailable", database: "unavailable" }); }
 });
 
-app.get("/", (req, res) => {
-  res.json({ message: "Trading dashboard backend running" });
-});
+if (!frontendDist) {
+  app.get("/", (_req, res) => {
+    res.json({ message: "Trading dashboard backend running" });
+  });
+}
 
 function verifyInternalAiToken(req, res, next) {
   const expectedToken = getInternalAiGatewayToken();
@@ -2082,6 +2105,13 @@ const backgroundWorker = createBackgroundWorker({
 });
 backgroundWorker.start();
 
+if (frontendDist) {
+  app.get(/^(?!\/(?:api|internal|ws)(?:\/|$))\/(?!.*\.[^/]+$).*/i, (req, res, next) => {
+    if (!req.accepts("html")) return next();
+    res.set("Cache-Control", "no-cache");
+    res.sendFile("index.html", { root: frontendDist });
+  });
+}
 app.use(notFoundMiddleware);
 app.use(errorMiddleware);
 
