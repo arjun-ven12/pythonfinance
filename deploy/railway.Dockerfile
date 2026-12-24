@@ -26,6 +26,7 @@ COPY node-backend/prisma ./node-backend/prisma
 RUN cd node-backend && npm ci --omit=dev && npx prisma generate
 COPY shared ./shared
 COPY python-engine ./python-engine
+RUN cd python-engine && python3 -c "from runtime.runtime_writer import write_runtime"
 COPY node-backend ./node-backend
 COPY --from=frontend /app/frontend/dist /app/frontend/dist
 
