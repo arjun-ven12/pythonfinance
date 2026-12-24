@@ -26,11 +26,11 @@ function createService(overrides = {}) {
       },
     }),
     tradeRepository: {
-      list: async () => [
+      listPaper: async () => [
         {
           symbol: "AAPL",
           quantity: 1,
-          fill_price: 190,
+          fillPrice: 190,
           fee: 1.25,
           filled_at: "2026-07-06T00:00:00.000Z",
         },
@@ -52,6 +52,7 @@ test("trading session returns Internal Paper as the selected provider", async ()
   assert.equal(session.positions.length, 1);
   assert.equal(session.account.provider, "INTERNAL_PAPER");
   assert.equal(session.performance.feesPaid, 1.25);
+  assert.equal(session.trades[0].fill_price, 190);
 });
 
 test("trading session returns broker-backed account data without triggering synchronization", async () => {

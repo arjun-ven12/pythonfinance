@@ -35,8 +35,8 @@ function buildPerformance(portfolio = {}) {
 
 function normalizeTrade(fill = {}) {
   const quantity = toNumber(fill.quantity ?? fill.filledQuantity, 0);
-  const price = toNumber(fill.price ?? fill.fill_price ?? fill.averagePrice, 0);
-  const commission = toNumber(fill.commission ?? fill.fee, 0);
+  const price = toNumber(fill.price ?? fill.fill_price ?? fill.fillPrice ?? fill.averagePrice ?? fill.entryPrice, 0);
+  const commission = toNumber(fill.commission ?? fill.fee ?? fill.fees, 0);
   return {
     ...fill,
     status: normalizeStatus(fill.status || "FILLED"),
@@ -59,9 +59,7 @@ function createTradingSessionService({
 }) {
   async function getInternalPaperSession(userId, resolved = {}) {
     const { ledgerState } = await getPortfolioForUser(userId);
-    const trades = (await tradeRepository.list(userId, {
-      source: { startsWith: "paper-approval:" },
-    })).map(normalizeTrade);
+    const trades = (await tradeRepository.listPaper(userId)).map(normalizeTrade);
     const positions = normalizePaperPositions(ledgerState.positions);
     const orders = [];
 

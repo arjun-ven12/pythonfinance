@@ -160,9 +160,7 @@ function createPortfolioController(deps) {
 
     async getPaperTrades(req, res) {
       try {
-        const trades = await tradeRepository.list(req.user.id, {
-          source: { startsWith: "paper-approval:" },
-        });
+        const trades = await tradeRepository.listPaper(req.user.id);
         res.json(withPrismaSource({
           generated_at: trades[0]?.updatedAt || null,
           trades,

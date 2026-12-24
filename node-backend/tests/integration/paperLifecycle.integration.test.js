@@ -5,6 +5,9 @@ test('unattended paper cycles keep Python payload bounded and ledger consistent'
  try{h=await paperHarness(db);for(let i=0;i<16;i++)await h.cycle();
  assert.equal(await db.paperTrade.count({where:{userId:h.user.id}}),32);
  const trades=await db.paperTrade.findMany({where:{userId:h.user.id}});
+ const visible=await require('../../repositories/tradeRepository').listPaper(h.user.id);
+ assert.equal(visible.length,trades.length);
+ assert.ok(visible.every(t=>t.status==='FILLED'&&t.entryPrice===t.fillPrice));
  assert.ok(trades.every(t=>JSON.stringify(t.raw).length<10000),'Raw execution must not nest prior histories');
  await h.ctl.stop(h.user.id);assert.equal(await h.ctl.shouldRunPaper(h.user.id),false);
  const verification=await h.ledger.verifyUserLedger(h.user.id);assert.equal(verification.valid,true);
