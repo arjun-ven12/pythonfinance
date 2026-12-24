@@ -1615,7 +1615,8 @@ const {
 
 app.get("/healthz", async (_req, res) => {
   try {
-    await prisma.run((db) => db.$queryRaw`SELECT 1`);
+    const plans = await prisma.run((db) => db.subscriptionPlan.count({ where: { key: { in: ["free", "pro"] } } }));
+    if (plans !== 2) throw new Error("Subscription plans have not been seeded.");
     const commit = process.env.APP_RELEASE_COMMIT || process.env.RAILWAY_GIT_COMMIT_SHA;
     res.json({
       status: "ok",
